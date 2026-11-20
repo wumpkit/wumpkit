@@ -127,3 +127,16 @@ func (m Map[K, V]) Compute(key K, fn func(val V, exists bool) V) V {
 	s.items[key] = newVal
 	return newVal
 }
+
+// ModifyIfPresent atomically updates an existing key without inserting missing keys.
+func (m Map[K, V]) ModifyIfPresent(key K, fn func(val V) V) bool {
+	s := m.getShard(key)
+	s.Lock()
+	defer s.Unlock()
+	current, exists := s.items[key]
+	if !exists {
+		return false
+	}
+	s.items[key] = fn(current)
+	return true
+}

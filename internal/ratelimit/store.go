@@ -65,6 +65,7 @@ type MemoryStore struct {
 	buckets      shardedmap.Map[string, BucketState]
 	bucketHashes shardedmap.Map[string, string]
 	globalLock   atomic.Int64 // UnixNano timestamp of global lock expiry
+	writes       atomic.Uint64
 }
 
 // NewMemoryStore creates a new in-memory rate limit store.
@@ -83,18 +84,17 @@ func NewMemoryStore() *MemoryStore {
 // will re-establish the correct window timing.
 func (s *MemoryStore) Reserve(bucketKey string) time.Duration {
 	var wait time.Duration
-	s.buckets.Compute(bucketKey, func(state BucketState, exists bool) BucketState {
-		if !exists {
-			wait = 0
-			return state
-		}
-
+	s.buckets.ModifyIfPresent(bucketKey, func(state BucketState) BucketState {
 		now := time.Now()
 
 		// bucket has expired — reset remaining and clear the window
 		// the next Update() call will set a fresh ResetAt from Discord's headers
 		if !state.ResetAt.IsZero() && now.After(state.ResetAt) {
-			state.Remaining = state.Limit
+			if state.Limit > 0 {
+				state.Remaining = state.Limit
+			} else {
+				state.Remaining = 0
+			}
 			state.ResetAt = time.Time{}
 		} else if state.Remaining <= 0 && !state.ResetAt.IsZero() {
 			wait = max(0, state.ResetAt.Sub(now))
@@ -118,6 +118,10 @@ func (s *MemoryStore) GetBucket(bucketKey string) (BucketState, bool) {
 // SetBucket stores the bucket state for the given key.
 func (s *MemoryStore) SetBucket(bucketKey string, state BucketState) {
 	s.buckets.Set(bucketKey, state)
+	// periodically sweep expired buckets so long-lived processes stay bounded
+	if s.writes.Add(1)%4096 == 0 {
+		s.Cleanup()
+	}
 }
 
 // GetGlobalLock returns the time until which all requests should be paused.

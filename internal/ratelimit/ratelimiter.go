@@ -27,21 +27,13 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/wumpkit/wumpkit/internal/shardedmap"
 )
-
-type routeKey struct {
-	method string
-	route  string
-}
 
 // Limiter orchestrates pre-request rate limit checks combining a global token bucket
 // with per-route bucket state managed through a pluggable Store.
 type Limiter struct {
 	store        Store
 	globalBucket Bucket
-	pathCache    shardedmap.Map[routeKey, string]
 }
 
 // Option configures a Limiter during construction.
@@ -73,7 +65,6 @@ func New(opts ...Option) *Limiter {
 	l := &Limiter{
 		store:        NewMemoryStore(),
 		globalBucket: NewTokenBucket(50, 1*time.Second),
-		pathCache:    shardedmap.New[routeKey, string](32),
 	}
 	for _, opt := range opts {
 		opt(l)
@@ -81,17 +72,10 @@ func New(opts ...Option) *Limiter {
 	return l
 }
 
-// getOptimisticPath returns the normalized bucket path for a route, using a cache
-// to avoid repeated path parsing on hot paths.
+// bucketPath computes the normalized bucket path without caching so message-age rules
+// stay accurate and distinct IDs cannot grow an unbounded map
 func (l *Limiter) bucketPath(route, method string) string {
-	key := routeKey{method: method, route: route}
-	if path, ok := l.pathCache.Get(key); ok {
-		return path
-	}
-
-	path := NormalizeRoute(route, method)
-	l.pathCache.Set(key, path)
-	return path
+	return NormalizeRoute(route, method)
 }
 
 // resolveBucketKey maps a normalized route path to a composite bucket key combining
@@ -142,12 +126,9 @@ func (l *Limiter) Wait(ctx context.Context, route, method string) error {
 	// 1. global pause check (skip for interaction endpoints per Discord docs)
 	if !isInteraction {
 		if globalUntil := l.store.GetGlobalLock(); !globalUntil.IsZero() {
-			now := time.Now()
-			if now.Before(globalUntil) {
-				select {
-				case <-time.After(time.Until(globalUntil)):
-				case <-ctx.Done():
-					return ctx.Err()
+			if wait := time.Until(globalUntil); wait > 0 {
+				if err := waitWithContext(ctx, wait); err != nil {
+					return err
 				}
 			}
 		}
@@ -162,10 +143,8 @@ func (l *Limiter) Wait(ctx context.Context, route, method string) error {
 			if wait <= 0 {
 				continue
 			}
-			select {
-			case <-time.After(wait):
-			case <-ctx.Done():
-				return ctx.Err()
+			if err := waitWithContext(ctx, wait); err != nil {
+				return err
 			}
 		}
 	}
@@ -179,14 +158,23 @@ func (l *Limiter) Wait(ctx context.Context, route, method string) error {
 			break
 		}
 
-		select {
-		case <-time.After(waitDuration):
-		case <-ctx.Done():
-			return ctx.Err()
+		if err := waitWithContext(ctx, waitDuration); err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+func waitWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Update processes Discord rate limit response headers and updates internal state.
@@ -216,11 +204,8 @@ func (l *Limiter) Update(route, method string, headers http.Header, statusCode i
 		remaining := info.Remaining
 
 		if statusCode == http.StatusTooManyRequests {
-			// for shared scope 429s, the per-route bucket may still have capacity —
-			// only the underlying resource is throttled. Don't zero out remaining;
-			// instead, use the reported remaining (which may be > 0) and set the
-			// reset time from the Retry-After to block this specific bucket
-			if info.Scope != "shared" {
+			// shared 429s with positive remaining keep bucket quota, otherwise clamp to 0
+			if info.Scope != "shared" || remaining < 0 {
 				remaining = 0
 			}
 		}

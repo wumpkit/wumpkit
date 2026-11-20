@@ -14,7 +14,7 @@
 package ratelimit
 
 import (
-	"sync/atomic"
+	"sync"
 	"time"
 )
 
@@ -39,26 +39,24 @@ type Bucket interface {
 	Add(amount uint) error
 }
 
-// tokenBucket is a lock-free token bucket implementation using atomic operations.
-// It replenishes all tokens at once after the rate period elapses, implementing
-// a fixed-window counter suitable for Discord's global 50 req/s limit.
+// tokenBucket is a synchronized fixed-window counter suitable for Discord's global 50 req/s limit.
 type tokenBucket struct {
+	mu          sync.Mutex
 	capacity    uint64
 	rateNano    int64
-	remaining   atomic.Int64
-	resetAtNano atomic.Int64
+	remaining   int64
+	resetAtNano int64
 }
 
 // NewTokenBucket creates a new token bucket with the given capacity and replenishment rate.
 // The bucket starts fully replenished.
 func NewTokenBucket(capacity uint, rate time.Duration) Bucket {
-	b := &tokenBucket{
-		capacity: uint64(capacity),
-		rateNano: rate.Nanoseconds(),
+	return &tokenBucket{
+		capacity:    uint64(capacity),
+		rateNano:    rate.Nanoseconds(),
+		remaining:   int64(capacity),
+		resetAtNano: time.Now().Add(rate).UnixNano(),
 	}
-	b.remaining.Store(int64(capacity))
-	b.resetAtNano.Store(time.Now().Add(rate).UnixNano())
-	return b
 }
 
 // Capacity returns the maximum number of tokens in the bucket.
@@ -68,46 +66,41 @@ func (b *tokenBucket) Capacity() uint {
 
 // Remaining returns the current number of available tokens after replenishing if needed.
 func (b *tokenBucket) Remaining() uint {
-	b.replenish(time.Now().UnixNano())
-	rem := b.remaining.Load()
-	if rem < 0 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.replenishLocked(time.Now().UnixNano())
+	if b.remaining < 0 {
 		return 0
 	}
-	return uint(rem)
+	return uint(b.remaining)
 }
 
 // Reset returns the time at which the bucket will next replenish.
 func (b *tokenBucket) Reset() time.Time {
-	b.replenish(time.Now().UnixNano())
-	return time.Unix(0, b.resetAtNano.Load())
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.replenishLocked(time.Now().UnixNano())
+	return time.Unix(0, b.resetAtNano)
 }
 
-// replenish refills the bucket if the current window has elapsed.
-// Uses CAS to ensure exactly one goroutine performs the replenishment.
-func (b *tokenBucket) replenish(now int64) {
-	resetAt := b.resetAtNano.Load()
-	if now >= resetAt {
-		newReset := now + b.rateNano
-		if b.resetAtNano.CompareAndSwap(resetAt, newReset) {
-			b.remaining.Store(int64(b.capacity))
-		}
+func (b *tokenBucket) replenishLocked(now int64) {
+	if now >= b.resetAtNano {
+		b.resetAtNano = now + b.rateNano
+		b.remaining = int64(b.capacity)
 	}
 }
 
 // Add attempts to consume the specified number of tokens from the bucket.
 // Returns nil on success, or ErrBucketExhausted if insufficient tokens are available.
 func (b *tokenBucket) Add(amount uint) error {
-	now := time.Now().UnixNano()
-	b.replenish(now)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.replenishLocked(time.Now().UnixNano())
 
 	req := int64(amount)
-	for {
-		cur := b.remaining.Load()
-		if cur < req {
-			return ErrBucketExhausted
-		}
-		if b.remaining.CompareAndSwap(cur, cur-req) {
-			return nil
-		}
+	if b.remaining < req {
+		return ErrBucketExhausted
 	}
+	b.remaining -= req
+	return nil
 }
