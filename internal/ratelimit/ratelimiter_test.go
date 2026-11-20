@@ -150,3 +150,18 @@ func TestLimiter_InteractionRouteBypassesGlobalBucket(t *testing.T) {
 		"interaction route should not wait for global bucket",
 	)
 }
+
+func TestLimiter_Shared429MissingRemainingClampsZero(t *testing.T) {
+	limiter := New()
+	route := "/channels/123456789012345678/messages"
+
+	h := make(http.Header)
+	h.Set("Retry-After", "0.08")
+	h.Set("X-RateLimit-Bucket", "sharedBucketNoRem")
+	h.Set("X-RateLimit-Scope", "shared")
+	limiter.Update(route, "POST", h, http.StatusTooManyRequests)
+
+	start := time.Now()
+	require.NoError(t, limiter.Wait(context.Background(), route, "POST"))
+	assert.GreaterOrEqual(t, time.Since(start), 60*time.Millisecond)
+}
