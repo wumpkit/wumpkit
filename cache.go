@@ -1045,6 +1045,28 @@ func (c *InMemoryCacheManager) DelGuild(ctx context.Context, guildID Snowflake) 
 		c.DelGuildRoles(ctx, guildID)
 		c.DelGuildEmojis(ctx, guildID)
 		c.DelGuildStickers(ctx, guildID)
+
+		var eventIDs []Snowflake
+		c.scheduledEvents.Range(func(id Snowflake, evt GuildScheduledEvent) bool {
+			if evt.GuildID == guildID {
+				eventIDs = append(eventIDs, id)
+			}
+			return true
+		})
+		for _, id := range eventIDs {
+			c.scheduledEvents.Delete(id)
+		}
+
+		var ruleIDs []Snowflake
+		c.autoModRules.Range(func(id Snowflake, rule AutoModerationRule) bool {
+			if rule.GuildID == guildID {
+				ruleIDs = append(ruleIDs, id)
+			}
+			return true
+		})
+		for _, id := range ruleIDs {
+			c.autoModRules.Delete(id)
+		}
 	}
 	return ok
 }
@@ -1302,6 +1324,12 @@ func (c *InMemoryCacheManager) DelGuildChannels(ctx context.Context, guildID Sno
 		for channelID := range set {
 			c.channels.Delete(channelID)
 			c.channelToVoiceStateUserIDs.Delete(channelID)
+			c.stageInstances.Delete(channelID)
+			if msgIDs, hasMessages := c.channelToMessageIDs.Delete(channelID); hasMessages {
+				for _, mid := range msgIDs {
+					c.messages.Delete(mid)
+				}
+			}
 		}
 	}
 	return ok

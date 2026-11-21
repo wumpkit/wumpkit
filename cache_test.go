@@ -141,3 +141,24 @@ func TestCacheManager_MessageRingBuffer_JDAStyle(t *testing.T) {
 	assert.False(t, cm.HasMessage(ctx, 5))
 	assert.True(t, cm.HasMessage(ctx, 202))
 }
+
+func TestCacheManager_DelGuildCleansAutoModScheduledAndMessages(t *testing.T) {
+	ctx := context.Background()
+	cm := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
+
+	cm.AddAutoModerationRule(ctx, AutoModerationRule{ID: 601, GuildID: 900, Name: "r"})
+	cm.AddGuildScheduledEvent(ctx, GuildScheduledEvent{ID: 801, GuildID: 900, Name: "ev"})
+	cm.AddGuild(ctx, Guild{ID: 900, Name: "g"})
+	cm.AddChannel(ctx, &TextChannel{
+		GuildChannelFields: GuildChannelFields{
+			ChannelFields: ChannelFields{ID: 701, Type: ChannelTypeGuildText},
+			GuildID:       900,
+		},
+	})
+	cm.AddMessage(ctx, Message{ID: 702, ChannelID: 701, Content: "hello"})
+
+	assert.True(t, cm.DelGuild(ctx, 900))
+	assert.False(t, cm.HasAutoModerationRule(ctx, 601))
+	assert.False(t, cm.HasGuildScheduledEvent(ctx, 801))
+	assert.False(t, cm.HasMessage(ctx, 702))
+}
