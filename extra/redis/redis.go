@@ -395,6 +395,7 @@ func (r *RedisCacheManager) GetChannel(
 	ctx context.Context,
 	channelID wumpkit.Snowflake,
 ) (wumpkit.Channel, bool) {
+	ctx = r.ctxOrFallback(ctx)
 	ttl := r.getTTL(wumpkit.CacheFlagChannels)
 	var data []byte
 	var err error
@@ -795,16 +796,16 @@ func (r *RedisCacheManager) GetVoiceChannelMembers(
 		if err != nil {
 			continue
 		}
-		// search member across guilds or get voicestate first to find guild
+		// find voicestate matching channel via cursor scan to avoid blocking redis
 		var vs wumpkit.VoiceState
-		// find voicestate matching channel
 		pattern := r.prefix + "voicestate:*:" + idStr
-		keys, err := r.client.Keys(ctx, pattern).Result()
-		if err == nil && len(keys) > 0 {
-			if r.getJSON(ctx, keys[0], wumpkit.CacheFlagVoiceStates, &vs) &&
+		iter := r.client.Scan(ctx, 0, pattern, 100).Iterator()
+		for iter.Next(ctx) {
+			if r.getJSON(ctx, iter.Val(), wumpkit.CacheFlagVoiceStates, &vs) &&
 				vs.ChannelID == channelID {
 				if m, ok := r.GetMember(ctx, vs.GuildID, wumpkit.Snowflake(uid)); ok {
 					out[m.ID] = m
+					break
 				}
 			}
 		}
@@ -894,11 +895,15 @@ func (r *RedisCacheManager) HasAutoModerationRule(
 
 func (r *RedisCacheManager) countKeysByPattern(ctx context.Context, pattern string) int {
 	ctx = r.ctxOrFallback(ctx)
-	keys, err := r.client.Keys(ctx, pattern).Result()
-	if err != nil {
+	var count int
+	iter := r.client.Scan(ctx, 0, pattern, 200).Iterator()
+	for iter.Next(ctx) {
+		count++
+	}
+	if err := iter.Err(); err != nil {
 		return 0
 	}
-	return len(keys)
+	return count
 }
 
 func (r *RedisCacheManager) countSetMembers(ctx context.Context, key string) int {
@@ -1036,11 +1041,16 @@ func (r *RedisCacheManager) AddVoiceState(ctx context.Context, voiceState wumpki
 	if !r.CacheFlags().Has(wumpkit.CacheFlagVoiceStates) {
 		return
 	}
+	oldVS, hadOld := r.GetVoiceState(ctx, voiceState.GuildID, voiceState.UserID)
+
 	pipe := r.client.Pipeline()
 	data, _ := json.Marshal(voiceState)
 	ttl := r.getTTL(wumpkit.CacheFlagVoiceStates)
 	pipe.Set(ctx, r.voiceStateKey(voiceState.GuildID, voiceState.UserID), data, ttl)
 	pipe.SAdd(ctx, r.guildVoiceStatesSetKey(voiceState.GuildID), voiceState.UserID.String())
+	if hadOld && oldVS.ChannelID != 0 && oldVS.ChannelID != voiceState.ChannelID {
+		pipe.SRem(ctx, r.channelVoiceStatesSetKey(oldVS.ChannelID), voiceState.UserID.String())
+	}
 	if voiceState.ChannelID != 0 {
 		pipe.SAdd(ctx, r.channelVoiceStatesSetKey(voiceState.ChannelID), voiceState.UserID.String())
 	}

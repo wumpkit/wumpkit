@@ -85,29 +85,28 @@ func (s *RedisRateLimitStore) Reserve(bucketKey string) time.Duration {
 			}
 
 			now := time.Now()
-			if now.After(state.ResetAt) {
-				state.Remaining = state.Limit
-			} else if state.Remaining <= 0 {
+			if !state.ResetAt.IsZero() && now.After(state.ResetAt) {
+				state.Remaining = max(0, state.Limit)
+				state.ResetAt = time.Time{}
+			} else if state.Remaining <= 0 && !state.ResetAt.IsZero() {
 				waitDuration = max(0, state.ResetAt.Sub(now))
 				return nil
 			}
 
 			if state.Remaining > 0 {
 				state.Remaining--
-				data, err := json.Marshal(state)
-				if err != nil {
-					return err
-				}
-				ttl := max(time.Minute, time.Until(state.ResetAt)+time.Minute)
-				_, err = tx.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
-					pipe.Set(ctx, key, data, ttl)
-					return nil
-				})
+			}
+			data, err := json.Marshal(state)
+			if err != nil {
 				return err
 			}
-
+			ttl := max(time.Minute, time.Until(state.ResetAt)+time.Minute)
+			_, err = tx.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
+				pipe.Set(ctx, key, data, ttl)
+				return nil
+			})
 			waitDuration = 0
-			return nil
+			return err
 		}, key)
 
 		if errors.Is(err, goredis.TxFailedErr) {
@@ -181,7 +180,29 @@ func (s *RedisRateLimitStore) SetGlobalLock(until time.Time) {
 		return
 	}
 
-	_ = s.client.Set(ctx, s.globalKey(), strconv.FormatInt(until.UnixNano(), 10), ttl).Err()
+	key := s.globalKey()
+	untilNano := until.UnixNano()
+	const maxRetries = 5
+	for range maxRetries {
+		err := s.client.Watch(ctx, func(tx *goredis.Tx) error {
+			if curVal, err := tx.Get(ctx, key).Result(); err == nil {
+				if curNano, parseErr := strconv.ParseInt(curVal, 10, 64); parseErr == nil && untilNano <= curNano {
+					return nil
+				}
+			} else if !errors.Is(err, goredis.Nil) {
+				return err
+			}
+
+			_, err := tx.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
+				pipe.Set(ctx, key, strconv.FormatInt(untilNano, 10), ttl)
+				return nil
+			})
+			return err
+		}, key)
+		if !errors.Is(err, goredis.TxFailedErr) {
+			return
+		}
+	}
 }
 
 func (s *RedisRateLimitStore) GetBucketHash(optimisticKey string) (string, bool) {

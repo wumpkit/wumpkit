@@ -466,3 +466,85 @@ func TestRedisRateLimitStore(t *testing.T) {
 	gotGlobal := store.GetGlobalLock()
 	assert.WithinDuration(t, globalUntil, gotGlobal, 50*time.Millisecond)
 }
+
+func TestRedisCacheManager_GetChannelNilContext(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	cm := wumpkitredis.NewRedisCacheManager(rdb)
+	defer cm.Close()
+
+	ch := &wumpkit.TextChannel{
+		GuildChannelFields: wumpkit.GuildChannelFields{
+			ChannelFields: wumpkit.ChannelFields{
+				ID:   1001,
+				Type: wumpkit.ChannelTypeGuildText,
+			},
+			GuildID: 2002,
+			Name:    "general",
+		},
+		GuildMessageChannelFields: wumpkit.GuildMessageChannelFields{
+			RateLimitPerUser: 15 * time.Second,
+		},
+	}
+
+	cm.AddChannel(context.Background(), ch)
+	// passing nil context must fall back without error
+	got, ok := cm.GetChannel(nil, 1001)
+	require.True(t, ok)
+	tc, ok := got.(*wumpkit.TextChannel)
+	require.True(t, ok)
+	assert.Equal(t, "general", tc.Name)
+	assert.Equal(t, 15*time.Second, tc.RateLimitPerUser)
+}
+
+func TestRedisCacheManager_VoiceStateChannelMoveRemovesOldChannel(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	cm := wumpkitredis.NewRedisCacheManager(rdb)
+	defer cm.Close()
+
+	ctx := context.Background()
+	cm.AddMember(ctx, wumpkit.Member{
+		GuildID:  500,
+		ID:       777,
+		Nickname: "mover",
+	})
+	cm.AddVoiceState(ctx, wumpkit.VoiceState{
+		GuildID:   500,
+		ChannelID: 101,
+		UserID:    777,
+	})
+
+	members1, ok := cm.GetVoiceChannelMembers(ctx, 101)
+	require.True(t, ok)
+	assert.Contains(t, members1, wumpkit.Snowflake(777))
+
+	// move user from channel 101 to channel 102
+	cm.AddVoiceState(ctx, wumpkit.VoiceState{
+		GuildID:   500,
+		ChannelID: 102,
+		UserID:    777,
+	})
+
+	_, ok1After := cm.GetVoiceChannelMembers(ctx, 101)
+	assert.False(t, ok1After, "old voice channel must no longer contain moved user")
+
+	members2, ok2After := cm.GetVoiceChannelMembers(ctx, 102)
+	require.True(t, ok2After)
+	assert.Contains(t, members2, wumpkit.Snowflake(777))
+}
+
+func TestRedisCacheManager_CountViaScan(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	cm := wumpkitredis.NewRedisCacheManager(rdb)
+	defer cm.Close()
+
+	ctx := context.Background()
+	cm.AddUser(ctx, wumpkit.User{ID: 1, Username: "alice"})
+	cm.AddUser(ctx, wumpkit.User{ID: 2, Username: "bob"})
+	assert.Equal(t, 2, cm.CountUsers(ctx))
+}
