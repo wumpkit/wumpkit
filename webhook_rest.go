@@ -313,6 +313,7 @@ func (r *requester) ExecuteWebhook(
 			URL:         endpoint,
 			PayloadJSON: payload,
 			Files:       opts.Files,
+			NoAuth:      true,
 		})
 	}
 
@@ -385,6 +386,7 @@ func (r *requester) EditWebhookMessage(
 			URL:         endpoint,
 			PayloadJSON: payload,
 			Files:       opts.Files,
+			NoAuth:      true,
 		})
 	}
 

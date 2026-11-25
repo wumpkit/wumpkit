@@ -166,3 +166,69 @@ func TestComputeBackoff_Jitter(t *testing.T) {
 		assert.LessOrEqual(t, b, 2*time.Second)
 	}
 }
+
+func TestRequester_Retry429And5xxExhaustion(t *testing.T) {
+	var attempts429 atomic.Int32
+	ts429 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts429.Add(1) == 1 {
+			w.Header().Set("Retry-After", "0.02")
+			w.Header().Set("X-RateLimit-Scope", "user")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"retry_after":0.02}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer ts429.Close()
+
+	cfg := DefaultRequesterConfig()
+	cfg.BaseURL = ts429.URL
+	cfg.MaxRetries = 2
+	req := newRequester("token", cfg, slog.New(slog.DiscardHandler))
+
+	body, err := req.DoRequest(context.Background(), Request{Method: http.MethodGet, URL: "/users/@me"})
+	require.NoError(t, err)
+	_ = body.Close()
+	assert.Equal(t, int32(2), attempts429.Load())
+
+	ts500 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"message":"upstream down"}`))
+	}))
+	defer ts500.Close()
+
+	cfg500 := DefaultRequesterConfig()
+	cfg500.BaseURL = ts500.URL
+	cfg500.MaxRetries = 1
+	req500 := newRequester("token", cfg500, slog.New(slog.DiscardHandler))
+	_, err = req500.DoRequest(context.Background(), Request{Method: http.MethodGet, URL: "/users/@me"})
+	require.ErrorIs(t, err, ErrMaxRetriesExceeded)
+	var restErr *DiscordRestError
+	require.ErrorAs(t, err, &restErr)
+	assert.Equal(t, http.StatusBadGateway, restErr.StatusCode)
+}
+
+func TestRequester_UTF8AuditReasonAndNegativeMaxRetries(t *testing.T) {
+	var gotReason atomic.Value
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotReason.Store(r.Header.Get("X-Audit-Log-Reason"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer ts.Close()
+
+	cfg := DefaultRequesterConfig()
+	cfg.BaseURL = ts.URL
+	cfg.MaxRetries = -1
+	req := newRequester("token", cfg, slog.New(slog.DiscardHandler))
+
+	body, err := req.DoRequest(context.Background(), Request{
+		Method: http.MethodPost,
+		URL:    "/channels/1/messages",
+		Reason: "cleanup \u2713",
+	})
+	require.NoError(t, err)
+	_ = body.Close()
+	assert.Equal(t, "cleanup%20%E2%9C%93", gotReason.Load())
+}

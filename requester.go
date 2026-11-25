@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -169,7 +170,11 @@ func newRequester(token string, config RequesterConfig, logger Logger) *requeste
 	def := DefaultRequesterConfig()
 	config.BaseURL = cmp.Or(config.BaseURL, def.BaseURL)
 	config.UserAgent = cmp.Or(config.UserAgent, def.UserAgent)
-	config.MaxRetries = cmp.Or(config.MaxRetries, def.MaxRetries)
+	if config.MaxRetries < 0 {
+		config.MaxRetries = 0
+	} else {
+		config.MaxRetries = cmp.Or(config.MaxRetries, def.MaxRetries)
+	}
 	config.HTTPClient = cmp.Or(config.HTTPClient, def.HTTPClient)
 	config.GlobalRateLimit = cmp.Or(config.GlobalRateLimit, def.GlobalRateLimit)
 
@@ -240,6 +245,29 @@ func computeBackoff(attempt int, baseDelay, maxDelay time.Duration) time.Duratio
 	return (backoff / 2) + jitter
 }
 
+var filenameQuoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\r", "", "\n", "")
+
+func encodeAuditLogReason(reason string) string {
+	for i := range len(reason) {
+		b := reason[i]
+		if b < 0x20 || b >= 0x7f {
+			return url.PathEscape(reason)
+		}
+	}
+	return reason
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Request represents an HTTP request to be executed by the requester.
 type Request struct {
 	// Body is the raw JSON request body or other data sent to the API.
@@ -274,6 +302,8 @@ type MultipartRequest struct {
 	Files []File
 	// ExtraFields contains additional string form fields (e.g. for sticker creation).
 	ExtraFields map[string]string
+	// NoAuth indicates whether to skip token-based authentication for this request.
+	NoAuth bool
 }
 
 // DoRequest executes an HTTP request and returns the response body as an io.ReadCloser.
@@ -331,9 +361,9 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 			httpRequest.Header.Set(k, v)
 		}
 
-		// set Audit Log Reason
+		// set Audit Log Reason, percent-encoding non-ASCII/control characters per Discord v10 spec
 		if req.Reason != "" {
-			httpRequest.Header.Set(headerReason, req.Reason)
+			httpRequest.Header.Set(headerReason, encodeAuditLogReason(req.Reason))
 		}
 
 		// wait for rate limit quota or global pause
@@ -364,10 +394,8 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 				"error", err,
 				"backoff", backoff.String(),
 			)
-			select {
-			case <-time.After(backoff):
-			case <-ctx.Done():
-				return nil, ctx.Err()
+			if err := sleepWithContext(ctx, backoff); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -429,10 +457,8 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 				"endpoint", req.URL,
 				"retry_after", sleepDuration.String(),
 			)
-			select {
-			case <-time.After(sleepDuration):
-			case <-ctx.Done():
-				return nil, ctx.Err()
+			if err := sleepWithContext(ctx, sleepDuration); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -446,10 +472,8 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 			"status", resp.StatusCode,
 			"backoff", backoff.String(),
 		)
-		select {
-		case <-time.After(backoff):
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if err := sleepWithContext(ctx, backoff); err != nil {
+			return nil, err
 		}
 	}
 
@@ -516,7 +540,7 @@ func (r *requester) DoMultipartRequest(
 		h := make(textproto.MIMEHeader)
 		h.Set(
 			"Content-Disposition",
-			fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, file.Name),
+			fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, filenameQuoteEscaper.Replace(file.Name)),
 		)
 		contentType := file.ContentType
 		if contentType == "" {
@@ -549,6 +573,7 @@ func (r *requester) DoMultipartRequest(
 		Body:        bodyBytes,
 		ContentType: w.FormDataContentType(),
 		Reason:      req.Reason,
+		NoAuth:      req.NoAuth,
 	})
 }
 
