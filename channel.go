@@ -15,7 +15,6 @@ package wumpkit
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 )
@@ -613,6 +612,22 @@ func (c *CategoryChannel) MarshalJSON() ([]byte, error) {
 	return json.Marshal((*NoMethod)(c))
 }
 
+func unmarshalChannelRateLimit(buf []byte, v any, rateLimit *time.Duration) error {
+	if err := json.Unmarshal(buf, v); err != nil {
+		return err
+	}
+	var raw struct {
+		RateLimitPerUser *int `json:"rate_limit_per_user"`
+	}
+	if err := json.Unmarshal(buf, &raw); err != nil {
+		return err
+	}
+	if raw.RateLimitPerUser != nil {
+		*rateLimit = time.Duration(*raw.RateLimitPerUser) * time.Second
+	}
+	return nil
+}
+
 // TextChannel represents a guild text channel.
 type TextChannel struct {
 	GuildChannelFields
@@ -624,7 +639,18 @@ type TextChannel struct {
 
 func (c *TextChannel) MarshalJSON() ([]byte, error) {
 	type NoMethod TextChannel
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal(struct {
+		*NoMethod
+		RateLimitPerUser int `json:"rate_limit_per_user"`
+	}{
+		NoMethod:         (*NoMethod)(c),
+		RateLimitPerUser: int(c.RateLimitPerUser / time.Second),
+	})
+}
+
+func (c *TextChannel) UnmarshalJSON(buf []byte) error {
+	type NoMethod TextChannel
+	return unmarshalChannelRateLimit(buf, (*NoMethod)(c), &c.RateLimitPerUser)
 }
 
 // VoiceChannel represents a guild voice channel.
@@ -638,7 +664,18 @@ type VoiceChannel struct {
 
 func (c *VoiceChannel) MarshalJSON() ([]byte, error) {
 	type NoMethod VoiceChannel
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal(struct {
+		*NoMethod
+		RateLimitPerUser int `json:"rate_limit_per_user"`
+	}{
+		NoMethod:         (*NoMethod)(c),
+		RateLimitPerUser: int(c.RateLimitPerUser / time.Second),
+	})
+}
+
+func (c *VoiceChannel) UnmarshalJSON(buf []byte) error {
+	type NoMethod VoiceChannel
+	return unmarshalChannelRateLimit(buf, (*NoMethod)(c), &c.RateLimitPerUser)
 }
 
 // AnnouncementChannel represents an announcement channel.
@@ -652,7 +689,18 @@ type AnnouncementChannel struct {
 
 func (c *AnnouncementChannel) MarshalJSON() ([]byte, error) {
 	type NoMethod AnnouncementChannel
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal(struct {
+		*NoMethod
+		RateLimitPerUser int `json:"rate_limit_per_user"`
+	}{
+		NoMethod:         (*NoMethod)(c),
+		RateLimitPerUser: int(c.RateLimitPerUser / time.Second),
+	})
+}
+
+func (c *AnnouncementChannel) UnmarshalJSON(buf []byte) error {
+	type NoMethod AnnouncementChannel
+	return unmarshalChannelRateLimit(buf, (*NoMethod)(c), &c.RateLimitPerUser)
 }
 
 // StageVoiceChannel represents a stage voice channel.
@@ -667,7 +715,18 @@ type StageVoiceChannel struct {
 
 func (c *StageVoiceChannel) MarshalJSON() ([]byte, error) {
 	type NoMethod StageVoiceChannel
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal(struct {
+		*NoMethod
+		RateLimitPerUser int `json:"rate_limit_per_user"`
+	}{
+		NoMethod:         (*NoMethod)(c),
+		RateLimitPerUser: int(c.RateLimitPerUser / time.Second),
+	})
+}
+
+func (c *StageVoiceChannel) UnmarshalJSON(buf []byte) error {
+	type NoMethod StageVoiceChannel
+	return unmarshalChannelRateLimit(buf, (*NoMethod)(c), &c.RateLimitPerUser)
 }
 
 // ForumChannel represents a guild forum channel.
@@ -682,12 +741,31 @@ type ForumChannel struct {
 
 func (c *ForumChannel) MarshalJSON() ([]byte, error) {
 	type NoMethod ForumChannel
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal(struct {
+		*NoMethod
+		RateLimitPerUser int `json:"rate_limit_per_user"`
+	}{
+		NoMethod:         (*NoMethod)(c),
+		RateLimitPerUser: int(c.RateLimitPerUser / time.Second),
+	})
+}
+
+func (c *ForumChannel) UnmarshalJSON(buf []byte) error {
+	type NoMethod ForumChannel
+	return unmarshalChannelRateLimit(buf, (*NoMethod)(c), &c.RateLimitPerUser)
 }
 
 // MediaChannel represents a media channel.
 type MediaChannel struct {
 	ForumChannel
+}
+
+func (c *MediaChannel) MarshalJSON() ([]byte, error) {
+	return c.ForumChannel.MarshalJSON()
+}
+
+func (c *MediaChannel) UnmarshalJSON(buf []byte) error {
+	return c.ForumChannel.UnmarshalJSON(buf)
 }
 
 type ThreadMemberFlags int
@@ -731,7 +809,18 @@ type ThreadChannel struct {
 
 func (c *ThreadChannel) MarshalJSON() ([]byte, error) {
 	type NoMethod ThreadChannel
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal(struct {
+		*NoMethod
+		RateLimitPerUser int `json:"rate_limit_per_user"`
+	}{
+		NoMethod:         (*NoMethod)(c),
+		RateLimitPerUser: int(c.RateLimitPerUser / time.Second),
+	})
+}
+
+func (c *ThreadChannel) UnmarshalJSON(buf []byte) error {
+	type NoMethod ThreadChannel
+	return unmarshalChannelRateLimit(buf, (*NoMethod)(c), &c.RateLimitPerUser)
 }
 
 // DMChannelFields contains fields common to DM and Group DM channels.
@@ -1182,6 +1271,34 @@ var (
 	_ AudioChannel = (*StageVoiceChannel)(nil)
 )
 
+// DirectoryChannel represents a guild directory channel.
+type DirectoryChannel struct {
+	GuildChannelFields
+}
+
+func (c *DirectoryChannel) MarshalJSON() ([]byte, error) {
+	type NoMethod DirectoryChannel
+	return json.Marshal((*NoMethod)(c))
+}
+
+// UnknownChannel represents an unrecognized channel type, preserving raw JSON.
+type UnknownChannel struct {
+	ChannelFields
+	Raw json.RawMessage `json:"-"`
+}
+
+func (c *UnknownChannel) UnmarshalJSON(buf []byte) error {
+	c.Raw = append([]byte(nil), buf...)
+	return json.Unmarshal(buf, &c.ChannelFields)
+}
+
+func (c *UnknownChannel) MarshalJSON() ([]byte, error) {
+	if len(c.Raw) > 0 {
+		return c.Raw, nil
+	}
+	return json.Marshal(c.ChannelFields)
+}
+
 // Helper func to Unmarshal any channel type to a Channel interface.
 func UnmarshalChannel(buf []byte) (Channel, error) {
 	var meta struct {
@@ -1207,6 +1324,9 @@ func UnmarshalChannel(buf []byte) (Channel, error) {
 	case ChannelTypeGuildStageVoice:
 		var c StageVoiceChannel
 		return &c, json.Unmarshal(buf, &c)
+	case ChannelTypeGuildDirectory:
+		var c DirectoryChannel
+		return &c, json.Unmarshal(buf, &c)
 	case ChannelTypeGuildForum:
 		var c ForumChannel
 		return &c, json.Unmarshal(buf, &c)
@@ -1225,7 +1345,8 @@ func UnmarshalChannel(buf []byte) (Channel, error) {
 		var c GroupDMChannel
 		return &c, json.Unmarshal(buf, &c)
 	default:
-		return nil, errors.New("unknown channel type")
+		var c UnknownChannel
+		return &c, json.Unmarshal(buf, &c)
 	}
 }
 

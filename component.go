@@ -1380,6 +1380,26 @@ func (c *LabelComponent) MarshalJSON() ([]byte, error) {
 	return json.Marshal((*NoMethod)(c))
 }
 
+// UnknownComponent represents an unrecognized component type, preserving raw JSON.
+type UnknownComponent struct {
+	ComponentFields
+	Raw json.RawMessage `json:"-"`
+}
+
+func (c *UnknownComponent) layoutComponent() {}
+
+func (c *UnknownComponent) UnmarshalJSON(buf []byte) error {
+	c.Raw = append([]byte(nil), buf...)
+	return json.Unmarshal(buf, &c.ComponentFields)
+}
+
+func (c *UnknownComponent) MarshalJSON() ([]byte, error) {
+	if len(c.Raw) > 0 {
+		return c.Raw, nil
+	}
+	return json.Marshal(c.ComponentFields)
+}
+
 func UnmarshalComponent(buf []byte) (Component, error) {
 	var meta struct {
 		Type ComponentType `json:"type"`
@@ -1438,7 +1458,8 @@ func UnmarshalComponent(buf []byte) (Component, error) {
 		var c LabelComponent
 		return &c, json.Unmarshal(buf, &c)
 	default:
-		return nil, errors.New("unknown component type")
+		var c UnknownComponent
+		return &c, json.Unmarshal(buf, &c)
 	}
 }
 
