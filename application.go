@@ -587,8 +587,8 @@ func (a *Application) CoverImageURL() string {
 //
 //	url := team.CoverImageURLWith(ImageFormatWebP, ImageSize512)
 func (a *Application) CoverImageURLWith(format ImageFormat, size ImageSize) string {
-	if a.Icon != "" {
-		return ApplicationCoverURL(a.ID, a.Icon, format, size)
+	if a.CoverImage != "" {
+		return ApplicationCoverURL(a.ID, a.CoverImage, format, size)
 	}
 	return ""
 }

@@ -36,7 +36,7 @@ func (v ImageSize) Is(other ImageSize) bool {
 type ImageFormat string
 
 const (
-	ImageFormatDefault ImageFormat = ".gif"
+	ImageFormatDefault ImageFormat = ""
 	ImageFormatPNG     ImageFormat = ".png"
 	ImageFormatJPEG    ImageFormat = ".jpeg"
 	ImageFormatWebP    ImageFormat = ".webp"
@@ -67,11 +67,20 @@ func buildImageURL(
 	config ImageConfig,
 	allowedFormats [5]ImageFormat,
 ) string {
-	allowed := slices.Contains(allowedFormats[:], config.Format)
 	animatedHash := isAnimatedHash(hash)
 
-	if !allowed || (config.Format == ImageFormatGIF && !animatedHash) {
-		config.Format = allowedFormats[0]
+	if config.Format == ImageFormatDefault {
+		if animatedHash && slices.Contains(allowedFormats[:], ImageFormatGIF) {
+			config.Format = ImageFormatGIF
+		} else {
+			config.Format = allowedFormats[0]
+		}
+	} else {
+		allowed := slices.Contains(allowedFormats[:], config.Format)
+		// only downgrade GIF for hashed assets known to be non-animated
+		if !allowed || (config.Format == ImageFormatGIF && hash != "" && !animatedHash) {
+			config.Format = allowedFormats[0]
+		}
 	}
 
 	url := baseURL + path + string(config.Format)

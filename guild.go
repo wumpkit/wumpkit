@@ -508,8 +508,8 @@ func (g *Guild) IconURLWith(format ImageFormat, size ImageSize) string {
 //
 //	url := guild.BannerURL()
 func (g *Guild) BannerURL() string {
-	if g.Icon != "" {
-		return GuildBannerURL(g.ID, g.Icon, ImageFormatDefault, ImageSizeDefault)
+	if g.Banner != "" {
+		return GuildBannerURL(g.ID, g.Banner, ImageFormatDefault, ImageSizeDefault)
 	}
 	return ""
 }
@@ -524,8 +524,8 @@ func (g *Guild) BannerURL() string {
 //
 //	url := guild.BannerURLWith(ImageFormatWebP, ImageSize512)
 func (g *Guild) BannerURLWith(format ImageFormat, size ImageSize) string {
-	if g.Icon != "" {
-		return GuildBannerURL(g.ID, g.Icon, format, size)
+	if g.Banner != "" {
+		return GuildBannerURL(g.ID, g.Banner, format, size)
 	}
 	return ""
 }
@@ -556,7 +556,7 @@ func (g *Guild) SplashURL() string {
 //	url := guild.SplashURLWith(ImageFormatWebP, ImageSize512)
 func (g *Guild) SplashURLWith(format ImageFormat, size ImageSize) string {
 	if g.Splash != "" {
-		return GuildSplashURL(g.ID, g.Icon, format, size)
+		return GuildSplashURL(g.ID, g.Splash, format, size)
 	}
 	return ""
 }
@@ -571,7 +571,7 @@ func (g *Guild) SplashURLWith(format ImageFormat, size ImageSize) string {
 //	url := guild.DiscoverySplashURL()
 func (g *Guild) DiscoverySplashURL() string {
 	if g.DiscoverySplash != "" {
-		return GuildDiscoverySplashURL(g.ID, g.Splash, ImageFormatDefault, ImageSizeDefault)
+		return GuildDiscoverySplashURL(g.ID, g.DiscoverySplash, ImageFormatDefault, ImageSizeDefault)
 	}
 	return ""
 }
@@ -1043,8 +1043,8 @@ func (g *PartialGuild) IconURL() string {
 //
 //	url := guild.BannerURL()
 func (g *PartialGuild) BannerURL() string {
-	if g.Icon != "" {
-		return GuildBannerURL(g.ID, g.Icon, ImageFormatDefault, ImageSizeDefault)
+	if g.Banner != "" {
+		return GuildBannerURL(g.ID, g.Banner, ImageFormatDefault, ImageSizeDefault)
 	}
 	return ""
 }

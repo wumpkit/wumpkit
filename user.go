@@ -345,8 +345,8 @@ func (u *User) AvatarURLWith(format ImageFormat, size ImageSize) string {
 //
 //	url := user.BannerURL()
 func (u *User) BannerURL() string {
-	if u.Avatar != "" {
-		return UserBannerURL(u.ID, u.Avatar, ImageFormatDefault, ImageSizeDefault)
+	if u.Banner != "" {
+		return UserBannerURL(u.ID, u.Banner, ImageFormatDefault, ImageSizeDefault)
 	}
 	return ""
 }
@@ -360,8 +360,8 @@ func (u *User) BannerURL() string {
 //
 //	url := user.BannerURLWith(ImageFormatWebP, ImageSize1024)
 func (u *User) BannerURLWith(format ImageFormat, size ImageSize) string {
-	if u.Avatar != "" {
-		return UserBannerURL(u.ID, u.Avatar, format, size)
+	if u.Banner != "" {
+		return UserBannerURL(u.ID, u.Banner, format, size)
 	}
 	return ""
 }
@@ -413,7 +413,7 @@ func (u *User) DefaultAvatarIndex() int {
 //	url := user.AvatarDecorationURL()
 func (u *User) AvatarDecorationURL() string {
 	if u.AvatarDecorationData != nil {
-		AvatarDecorationURL(u.AvatarDecorationData.Asset, ImageSizeDefault)
+		return AvatarDecorationURL(u.AvatarDecorationData.Asset, ImageSizeDefault)
 	}
 	return ""
 }
@@ -428,7 +428,7 @@ func (u *User) AvatarDecorationURL() string {
 //	url := user.AvatarDecorationURL(ImageSize512)
 func (u *User) AvatarDecorationURLWith(size ImageSize) string {
 	if u.AvatarDecorationData != nil {
-		AvatarDecorationURL(u.AvatarDecorationData.Asset, size)
+		return AvatarDecorationURL(u.AvatarDecorationData.Asset, size)
 	}
 	return ""
 }
