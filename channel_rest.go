@@ -388,7 +388,10 @@ func (r *requester) ModifyGroupDMChannel(
 	channelID Snowflake,
 	opts ModifyGroupDMOptions,
 ) (*GroupDMChannel, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
 	channel, err := r.modifyChannel(ctx, channelID, reqBody, opts.Reason)
 	if err != nil {
 		return nil, err
@@ -407,7 +410,10 @@ func (r *requester) ModifyGuildChannel(
 	channelID Snowflake,
 	opts ModifyGuildChannelOptions,
 ) (GuildChannel, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
 	channel, err := r.modifyChannel(ctx, channelID, reqBody, opts.Reason)
 	if err != nil {
 		return nil, err
@@ -426,7 +432,10 @@ func (r *requester) ModifyGuildThread(
 	channelID Snowflake,
 	opts ModifyGuildThreadOptions,
 ) (*ThreadChannel, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
 	channel, err := r.modifyChannel(ctx, channelID, reqBody, opts.Reason)
 	if err != nil {
 		return nil, err
@@ -480,7 +489,10 @@ func (r *requester) EditChannelPermissions(
 	overwriteID Snowflake,
 	opts EditChannelPermissionsOptions,
 ) error {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PUT",
 		URL:    "/channels/" + channelID.String() + "/permissions/" + overwriteID.String(),
@@ -531,7 +543,10 @@ func (r *requester) CreateChannelInvite(
 	channelID Snowflake,
 	opts CreateChannelInviteOptions,
 ) (Invite, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Invite{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/channels/" + channelID.String() + "/invites",
@@ -585,7 +600,10 @@ func (r *requester) FollowAnnouncementChannel(
 	channelID Snowflake,
 	opts FollowAnnouncementChannelOptions,
 ) (FollowedChannel, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return FollowedChannel{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/channels/" + channelID.String() + "/followers",
@@ -630,7 +648,10 @@ func (r *requester) GroupDMAddRecipient(
 	userID Snowflake,
 	opts GroupDMAddRecipientOptions,
 ) error {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PUT",
 		URL:    "/channels/" + channelID.String() + "/recipients/" + userID.String(),
@@ -667,7 +688,10 @@ func (r *requester) StartThreadFromMessage(
 	messageID Snowflake,
 	opts StartThreadFromMessageOptions,
 ) (GuildChannel, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/channels/" + channelID.String() + "/messages/" + messageID.String() + "/threads",
@@ -706,7 +730,10 @@ func (r *requester) StartThreadWithoutMessage(
 	channelID Snowflake,
 	opts StartThreadWithoutMessageOptions,
 ) (GuildChannel, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/channels/" + channelID.String() + "/threads",

@@ -147,7 +147,10 @@ func (r *requester) CreateGuildEmoji(
 	guildID Snowflake,
 	opts CreateGuildEmojiOptions,
 ) (Emoji, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Emoji{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/" + guildID.String() + "/emojis",
@@ -183,7 +186,10 @@ func (r *requester) ModifyGuildEmoji(
 	guildID, emojiID Snowflake,
 	opts ModifyGuildEmojiOptions,
 ) (Emoji, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Emoji{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/emojis/" + emojiID.String(),
@@ -305,7 +311,10 @@ func (r *requester) CreateApplicationEmoji(
 	applicationID Snowflake,
 	opts CreateApplicationEmojiOptions,
 ) (Emoji, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Emoji{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/applications/" + applicationID.String() + "/emojis",
@@ -337,7 +346,10 @@ func (r *requester) ModifyApplicationEmoji(
 	applicationID, emojiID Snowflake,
 	opts ModifyApplicationEmojiOptions,
 ) (Emoji, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Emoji{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/applications/" + applicationID.String() + "/emojis/" + emojiID.String(),

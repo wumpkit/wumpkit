@@ -89,7 +89,10 @@ func (r *requester) CreateGuildFromTemplate(
 	templateCode string,
 	opts CreateGuildFromTemplateOptions,
 ) (RestGuild, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return RestGuild{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/templates/" + templateCode,
@@ -154,7 +157,10 @@ func (r *requester) CreateGuildTemplate(
 	guildID Snowflake,
 	opts CreateGuildTemplateOptions,
 ) (GuildTemplate, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return GuildTemplate{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/" + guildID.String() + "/templates",
@@ -221,7 +227,10 @@ func (r *requester) ModifyGuildTemplate(
 	templateCode string,
 	opts ModifyGuildTemplateOptions,
 ) (GuildTemplate, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return GuildTemplate{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/templates/" + templateCode,

@@ -178,7 +178,10 @@ func (r *requester) CreateInteractionResponse(
 	}
 
 	if len(opts.Files) > 0 {
-		payloadBytes, _ := json.Marshal(opts.Response)
+		payloadBytes, err := json.Marshal(opts.Response)
+		if err != nil {
+			return nil, err
+		}
 		body, err := r.DoMultipartRequest(ctx, MultipartRequest{
 			Method:      "POST",
 			URL:         endpoint,
@@ -200,7 +203,10 @@ func (r *requester) CreateInteractionResponse(
 		return nil, nil
 	}
 
-	reqBody, _ := json.Marshal(opts.Response)
+	reqBody, err := json.Marshal(opts.Response)
+	if err != nil {
+		return nil, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    endpoint,
@@ -264,7 +270,10 @@ func (r *requester) EditOriginalInteractionResponse(
 	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken + "/messages/@original"
 
 	if len(opts.Files) > 0 {
-		payloadBytes, _ := json.Marshal(opts)
+		payloadBytes, err := json.Marshal(opts)
+		if err != nil {
+			return Message{}, err
+		}
 		body, err := r.DoMultipartRequest(ctx, MultipartRequest{
 			Method:      "PATCH",
 			URL:         endpoint,
@@ -283,7 +292,10 @@ func (r *requester) EditOriginalInteractionResponse(
 		return msg, nil
 	}
 
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Message{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    endpoint,
@@ -339,7 +351,10 @@ func (r *requester) CreateFollowupMessage(
 	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken
 
 	if len(opts.Files) > 0 {
-		payloadBytes, _ := json.Marshal(opts)
+		payloadBytes, err := json.Marshal(opts)
+		if err != nil {
+			return Message{}, err
+		}
 		body, err := r.DoMultipartRequest(ctx, MultipartRequest{
 			Method:      "POST",
 			URL:         endpoint,
@@ -358,7 +373,10 @@ func (r *requester) CreateFollowupMessage(
 		return msg, nil
 	}
 
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Message{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    endpoint,
@@ -427,7 +445,10 @@ func (r *requester) EditFollowupMessage(
 	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken + "/messages/" + messageID.String()
 
 	if len(opts.Files) > 0 {
-		payloadBytes, _ := json.Marshal(opts)
+		payloadBytes, err := json.Marshal(opts)
+		if err != nil {
+			return Message{}, err
+		}
 		body, err := r.DoMultipartRequest(ctx, MultipartRequest{
 			Method:      "PATCH",
 			URL:         endpoint,
@@ -446,7 +467,10 @@ func (r *requester) EditFollowupMessage(
 		return msg, nil
 	}
 
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Message{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    endpoint,

@@ -140,7 +140,10 @@ func (r *requester) ModifyCurrentUser(
 	ctx context.Context,
 	opts ModifyCurrentUserOptions,
 ) (User, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return User{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/users/@me",
@@ -272,7 +275,10 @@ func (r *requester) LeaveGuild(ctx context.Context, guildID Snowflake) error {
 //
 // Reference: https://discord.com/developers/docs/resources/user#create-dm
 func (r *requester) CreateDM(ctx context.Context, recipientID Snowflake) (*DMChannel, error) {
-	reqBody, _ := json.Marshal(map[string]Snowflake{"recipient_id": recipientID})
+	reqBody, err := json.Marshal(map[string]Snowflake{"recipient_id": recipientID})
+	if err != nil {
+		return nil, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/users/@me/channels",
@@ -311,7 +317,10 @@ func (r *requester) CreateGroupDM(
 	ctx context.Context,
 	opts CreateGroupDMOptions,
 ) (*GroupDMChannel, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/users/@me/channels",
@@ -406,7 +415,10 @@ func (r *requester) UpdateCurrentUserApplicationRoleConnection(
 	applicationID Snowflake,
 	opts UpdateApplicationRoleConnectionOptions,
 ) (ApplicationRoleConnection, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return ApplicationRoleConnection{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PUT",
 		URL:    "/users/@me/applications/" + applicationID.String() + "/role-connection",

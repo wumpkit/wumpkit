@@ -235,7 +235,10 @@ func (r *requester) CreateTestEntitlement(
 	applicationID Snowflake,
 	opts CreateTestEntitlementOptions,
 ) (Entitlement, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Entitlement{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/applications/" + applicationID.String() + "/entitlements",

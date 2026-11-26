@@ -95,7 +95,10 @@ func (r *requester) EditCurrentApplication(
 	ctx context.Context,
 	opts EditCurrentApplicationOptions,
 ) (Application, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Application{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/applications/@me",
@@ -186,7 +189,10 @@ func (r *requester) UpdateApplicationRoleConnectionMetadata(
 	applicationID Snowflake,
 	records []ApplicationRoleConnectionMetadata,
 ) ([]ApplicationRoleConnectionMetadata, error) {
-	reqBody, _ := json.Marshal(records)
+	reqBody, err := json.Marshal(records)
+	if err != nil {
+		return nil, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PUT",
 		URL:    "/applications/" + applicationID.String() + "/role-connections/metadata",

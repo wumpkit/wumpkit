@@ -129,7 +129,10 @@ func (r *requester) CreateAutoModerationRule(
 	guildID Snowflake,
 	opts CreateAutoModerationRuleOptions,
 ) (AutoModerationRule, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return AutoModerationRule{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/" + guildID.String() + "/auto-moderation/rules",
@@ -156,7 +159,10 @@ func (r *requester) ModifyAutoModerationRule(
 	guildID, ruleID Snowflake,
 	opts ModifyAutoModerationRuleOptions,
 ) (AutoModerationRule, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return AutoModerationRule{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/auto-moderation/rules/" + ruleID.String(),

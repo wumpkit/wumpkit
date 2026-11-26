@@ -178,7 +178,10 @@ func (r *requester) CreateGuildScheduledEvent(
 	guildID Snowflake,
 	opts CreateGuildScheduledEventOptions,
 ) (GuildScheduledEvent, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return GuildScheduledEvent{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/" + guildID.String() + "/scheduled-events",
@@ -248,7 +251,10 @@ func (r *requester) ModifyGuildScheduledEvent(
 	guildID, eventID Snowflake,
 	opts ModifyGuildScheduledEventOptions,
 ) (GuildScheduledEvent, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return GuildScheduledEvent{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/scheduled-events/" + eventID.String(),

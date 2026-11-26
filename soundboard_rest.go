@@ -88,7 +88,10 @@ func (r *requester) SendSoundboardSound(
 	channelID Snowflake,
 	opts SendSoundboardSoundOptions,
 ) error {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/channels/" + channelID.String() + "/send-soundboard-sound",
@@ -199,7 +202,10 @@ func (r *requester) CreateGuildSoundboardSound(
 	guildID Snowflake,
 	opts CreateGuildSoundboardSoundOptions,
 ) (SoundBoardSound, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return SoundBoardSound{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/" + guildID.String() + "/soundboard-sounds",
@@ -235,7 +241,10 @@ func (r *requester) ModifyGuildSoundboardSound(
 	guildID, soundID Snowflake,
 	opts ModifyGuildSoundboardSoundOptions,
 ) (SoundBoardSound, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return SoundBoardSound{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/soundboard-sounds/" + soundID.String(),

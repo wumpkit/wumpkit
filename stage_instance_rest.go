@@ -64,7 +64,10 @@ func (r *requester) CreateStageInstance(
 	ctx context.Context,
 	opts CreateStageInstanceOptions,
 ) (StageInstance, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return StageInstance{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/stage-instances",
@@ -128,7 +131,10 @@ func (r *requester) ModifyStageInstance(
 	channelID Snowflake,
 	opts ModifyStageInstanceOptions,
 ) (StageInstance, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return StageInstance{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/stage-instances/" + channelID.String(),

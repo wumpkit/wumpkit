@@ -220,7 +220,10 @@ func (r *requester) ModifyGuildSticker(
 	guildID, stickerID Snowflake,
 	opts ModifyGuildStickerOptions,
 ) (Sticker, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Sticker{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/stickers/" + stickerID.String(),
