@@ -128,8 +128,8 @@ type ModifyGuildOptions struct {
 	RulesChannelID              *Snowflake                  `json:"rules_channel_id,omitempty"`
 	PublicUpdatesChannelID      *Snowflake                  `json:"public_updates_channel_id,omitempty"`
 	PreferredLocale             Locale                      `json:"preferred_locale,omitempty"`
-	Features                    []GuildFeature              `json:"features"`
-	Description                 string                      `json:"description"`
+	Features                    []GuildFeature              `json:"features,omitempty"`
+	Description                 string                      `json:"description,omitempty"`
 	PremiumProgressBarEnabled   *bool                       `json:"premium_progress_bar_enabled,omitempty"`
 	SafetyAlertsChannelID       *Snowflake                  `json:"safety_alerts_channel_id,omitempty"`
 
@@ -149,7 +149,10 @@ func (r *requester) ModifyGuild(
 	guildID Snowflake,
 	opts ModifyGuildOptions,
 ) (Guild, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Guild{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String(),
@@ -353,7 +356,10 @@ func (r *requester) CreateChannel(
 	guildID Snowflake,
 	opts CreateChannelOptions,
 ) (GuildChannel, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/" + guildID.String() + "/channels",
@@ -417,7 +423,10 @@ func (r *requester) ModifyChannelPositions(
 	guildID Snowflake,
 	opts ModifyChannelPositionOptions,
 ) error {
-	reqBody, _ := json.Marshal(opts.Channels)
+	reqBody, err := json.Marshal(opts.Channels)
+	if err != nil {
+		return err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/channels",
@@ -671,7 +680,10 @@ func (r *requester) AddGuildMember(
 	guildID, userID Snowflake,
 	opts AddMemberOptions,
 ) (FullMember, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return FullMember{}, err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/members/" + userID.String()
 
 	body, err := r.DoRequest(ctx, Request{
@@ -762,7 +774,10 @@ func (r *requester) ModifyMember(
 	guildID, userID Snowflake,
 	opts ModifyMemberOptions,
 ) (FullMember, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return FullMember{}, err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/members/" + userID.String()
 
 	body, err := r.DoRequest(ctx, Request{
@@ -825,7 +840,10 @@ func (r *requester) ModifyCurrentMember(
 	guildID Snowflake,
 	opts ModifyCurrentMemberOptions,
 ) (FullMember, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return FullMember{}, err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/members/@me"
 
 	body, err := r.DoRequest(ctx, Request{
@@ -1043,7 +1061,10 @@ func (r *requester) BanMember(
 	guildID, userID Snowflake,
 	opts BanMemberOptions,
 ) error {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/bans/" + userID.String()
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PUT",
@@ -1115,9 +1136,12 @@ func (r *requester) BulkBanMembers(
 	opts BulkBanMembersOptions,
 ) (BulkBanResponse, error) {
 	if len(opts.UserIDs) > 200 {
-		panic("BulkBanMembers: UserIDs exceeds Discord limit of 200 users")
+		return BulkBanResponse{}, errors.New("BulkBanMembers: UserIDs exceeds Discord limit of 200 users")
 	}
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return BulkBanResponse{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/" + guildID.String() + "/bulk-ban",
@@ -1261,7 +1285,10 @@ func (r *requester) CreateRole(
 	guildID Snowflake,
 	opts CreateRoleOptions,
 ) (Role, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Role{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
 		URL:    "/guilds/" + guildID.String() + "/roles",
@@ -1310,7 +1337,10 @@ func (r *requester) ModifyRolePositions(
 	guildID Snowflake,
 	opts ModifyRolePositionsOptions,
 ) ([]Role, error) {
-	reqBody, _ := json.Marshal(opts.Roles)
+	reqBody, err := json.Marshal(opts.Roles)
+	if err != nil {
+		return nil, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/roles",
@@ -1370,7 +1400,10 @@ func (r *requester) ModifyRole(
 	guildID, roleID Snowflake,
 	opts ModifyRoleOptions,
 ) (Role, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return Role{}, err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/roles/" + roleID.String()
 
 	body, err := r.DoRequest(ctx, Request{
@@ -1515,7 +1548,10 @@ func (r *requester) BeginGuildPrune(
 	guildID Snowflake,
 	opts BeginGuildPruneOptions,
 ) (PruneCount, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return PruneCount{}, err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/prune"
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
@@ -1695,7 +1731,10 @@ func (r *requester) ModifyGuildWidget(
 	guildID Snowflake,
 	opts ModifyGuildWidgetOptions,
 ) (GuildWidgetSettings, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return GuildWidgetSettings{}, err
+	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
 		URL:    "/guilds/" + guildID.String() + "/widget",
@@ -1789,16 +1828,16 @@ type GuildWidgetStyle string
 
 const (
 	// Shield style widget with Discord icon and guild members online count
-	GuildWidgetStyleShield GuildFeature = "shield"
+	GuildWidgetStyleShield GuildWidgetStyle = "shield"
 	// Large image with guild icon, name and online count. "POWERED BY DISCORD" as the footer of the widget
-	GuildWidgetStyleBanner1 GuildFeature = "banner1"
+	GuildWidgetStyleBanner1 GuildWidgetStyle = "banner1"
 	// Smaller widget style with guild icon, name and online count. Split on the right with Discord logo
-	GuildWidgetStyleBanner2 GuildFeature = "banner2"
+	GuildWidgetStyleBanner2 GuildWidgetStyle = "banner2"
 	// Large image with guild icon, name and online count. In the footer, Discord logo on the left and "Chat Now" on the right
-	GuildWidgetStyleBanner3 GuildFeature = "banner3"
+	GuildWidgetStyleBanner3 GuildWidgetStyle = "banner3"
 	// large Discord logo at the top of the widget. Guild icon, name and online count in the middle portion of the widget
 	// and a "JOIN MY SERVER" button at the bottom
-	GuildWidgetStyleBanner4 GuildFeature = "banner4"
+	GuildWidgetStyleBanner4 GuildWidgetStyle = "banner4"
 )
 
 // FetchGuildWidgetImageOptions contains parameters for fetching guild widget image.
@@ -1815,11 +1854,15 @@ func (r *requester) FetchGuildWidgetImage(
 	guildID Snowflake,
 	opts ...FetchGuildWidgetImageOptions,
 ) string {
-	url := "https://discord.com/api/v10/guilds/" + guildID.String() + "/widget.png"
-	if len(opts) > 0 && opts[0].Style != "" {
-		url += "?style=" + string(opts[0].Style)
+	baseURL := strings.TrimRight(r.config.BaseURL, "/")
+	if baseURL == "" {
+		baseURL = defaultBaseURL
 	}
-	return url
+	widgetURL := baseURL + "/guilds/" + guildID.String() + "/widget.png"
+	if len(opts) > 0 && opts[0].Style != "" {
+		widgetURL += "?style=" + string(opts[0].Style)
+	}
+	return widgetURL
 }
 
 // FetchGuildWelcomeScreen returns the Welcome Screen object for the guild.
@@ -1875,7 +1918,10 @@ func (r *requester) ModifyGuildWelcomeScreen(
 	guildID Snowflake,
 	opts ModifyGuildWelcomeScreenOptions,
 ) (GuildWelcomeScreen, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return GuildWelcomeScreen{}, err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/welcome-screen"
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
@@ -1962,7 +2008,10 @@ func (r *requester) ModifyGuildOnboarding(
 	guildID Snowflake,
 	opts ModifyGuildOnboardingOptions,
 ) (GuildOnboarding, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return GuildOnboarding{}, err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/onboarding"
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PUT",
@@ -2014,7 +2063,10 @@ func (r *requester) ModifyGuildIncidentActions(
 	guildID Snowflake,
 	opts ModifyGuildIncidentActionsOptions,
 ) (GuildIncidentsData, error) {
-	reqBody, _ := json.Marshal(opts)
+	reqBody, err := json.Marshal(opts)
+	if err != nil {
+		return GuildIncidentsData{}, err
+	}
 	endpoint := "/guilds/" + guildID.String() + "/incident-actions"
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PUT",

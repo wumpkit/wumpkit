@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -311,4 +314,44 @@ func TestClient_ApplicationCommandREST(t *testing.T) {
 	newCmd, err := c.CreateGlobalApplicationCommand(ctx, appID, cmdToCreate)
 	require.NoError(t, err)
 	assert.Equal(t, Snowflake(60001), newCmd.GetID())
+}
+
+func TestREST_WebhookMultipartNoAuthAndGuildOptions(t *testing.T) {
+	var gotAuthHeader atomic.Value
+	var gotBody atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuthHeader.Store(r.Header.Get("Authorization"))
+		body, _ := io.ReadAll(r.Body)
+		gotBody.Store(string(body))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"1","channel_id":"2","content":"ok"}`))
+	}))
+	defer srv.Close()
+
+	cfg := DefaultRequesterConfig()
+	cfg.BaseURL = srv.URL
+	client := New(context.Background(), WithToken("secret_bot_token"), WithRESTConfig(cfg), WithLogger(slog.New(slog.DiscardHandler)))
+	defer client.Shutdown()
+
+	_, err := client.ExecuteWebhook(context.Background(), 123, "wh_token", ExecuteWebhookOptions{
+		Content: "hello",
+		Wait:    true,
+		Files: []File{
+			{Name: `evil"name.txt`, Reader: strings.NewReader("payload")},
+		},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, gotAuthHeader.Load().(string), "ExecuteWebhook multipart must not send bot Authorization")
+	assert.Contains(t, gotBody.Load().(string), `filename="evil\"name.txt"`)
+
+	tooMany := make([]Snowflake, 201)
+	_, err = client.BulkBanMembers(context.Background(), 1, BulkBanMembersOptions{UserIDs: tooMany})
+	assert.Error(t, err)
+
+	modBytes, err := json.Marshal(ModifyGuildOptions{Name: "new-name"})
+	require.NoError(t, err)
+	assert.Equal(t, `{"name":"new-name"}`, string(modBytes))
+
+	widgetURL := client.FetchGuildWidgetImage(context.Background(), 42, FetchGuildWidgetImageOptions{Style: GuildWidgetStyleBanner2})
+	assert.Equal(t, srv.URL+"/guilds/42/widget.png?style=banner2", widgetURL)
 }
