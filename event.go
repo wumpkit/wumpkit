@@ -88,8 +88,12 @@ func (c *InteractionCreateEvent) UnmarshalJSON(buf []byte) error {
 // VoiceStateUpdateEvent is dispatched when a voice state is updated.
 type VoiceStateUpdateEvent struct {
 	ShardID  ShardID
-	OldState GatewayVoiceState
-	NewState GatewayVoiceState
+	OldState GatewayVoiceState `json:"-"`
+	NewState GatewayVoiceState `json:"-"`
+}
+
+func (e *VoiceStateUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewState)
 }
 
 // ApplicationCommandPermissionsUpdateEvent is dispatched when application command permissions are updated.
@@ -97,6 +101,10 @@ type ApplicationCommandPermissionsUpdateEvent struct {
 	ShardID                               ShardID
 	OldGuildApplicationCommandPermissions GuildApplicationCommandPermissions `json:"-"`
 	NewGuildApplicationCommandPermissions GuildApplicationCommandPermissions `json:"-"`
+}
+
+func (e *ApplicationCommandPermissionsUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewGuildApplicationCommandPermissions)
 }
 
 // AutoModerationRuleCreateEvent is dispatched when an Auto Moderation rule is created.
@@ -110,6 +118,10 @@ type AutoModerationRuleUpdateEvent struct {
 	ShardID               ShardID
 	OldAutoModerationRule AutoModerationRule `json:"-"`
 	NewAutoModerationRule AutoModerationRule `json:"-"`
+}
+
+func (e *AutoModerationRuleUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewAutoModerationRule)
 }
 
 // AutoModerationRuleDeleteEvent is dispatched when an Auto Moderation rule is deleted.
@@ -252,6 +264,20 @@ type ThreadMemberUpdateEvent struct {
 	NewMember ThreadMember `json:"-"`
 }
 
+func (e *ThreadMemberUpdateEvent) UnmarshalJSON(buf []byte) error {
+	var meta struct {
+		GuildID Snowflake `json:"guild_id"`
+	}
+	if err := json.Unmarshal(buf, &meta); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(buf, &e.NewMember); err != nil {
+		return err
+	}
+	e.GuildID = meta.GuildID
+	return nil
+}
+
 // ThreadMembersUpdateEvent is dispatched when users are added to or removed from a thread.
 type ThreadMembersUpdateEvent struct {
 	ShardID          ShardID
@@ -275,6 +301,10 @@ type EntitlementUpdateEvent struct {
 	NewEntitlement Entitlement `json:"-"`
 }
 
+func (e *EntitlementUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewEntitlement)
+}
+
 // EntitlementDeleteEvent is dispatched when an entitlement is deleted.
 type EntitlementDeleteEvent struct {
 	ShardID ShardID
@@ -286,6 +316,10 @@ type GuildUpdateEvent struct {
 	ShardID  ShardID
 	OldGuild Guild `json:"-"`
 	NewGuild Guild `json:"-"`
+}
+
+func (e *GuildUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewGuild)
 }
 
 // GuildDeleteEvent is dispatched when a guild is deleted or becomes unavailable.
@@ -408,7 +442,9 @@ func (e *GuildMembersChunkEvent) UnmarshalJSON(buf []byte) error {
 	if err := json.Unmarshal(buf, &v); err != nil {
 		return err
 	}
+	shardID := e.ShardID
 	*e = GuildMembersChunkEvent(v)
+	e.ShardID = shardID
 	if e.GuildID != 0 {
 		for i := range e.Members {
 			e.Members[i].GuildID = e.GuildID
@@ -453,6 +489,10 @@ type GuildScheduledEventUpdateEvent struct {
 	ShardID                ShardID
 	OldGuildScheduledEvent GuildScheduledEvent `json:"-"`
 	NewGuildScheduledEvent GuildScheduledEvent `json:"-"`
+}
+
+func (e *GuildScheduledEventUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewGuildScheduledEvent)
 }
 
 // GuildScheduledEventDeleteEvent is dispatched when a scheduled event is deleted.
@@ -589,7 +629,9 @@ func (e *MessageReactionAddEvent) UnmarshalJSON(buf []byte) error {
 	if err := json.Unmarshal(buf, &v); err != nil {
 		return err
 	}
+	shardID := e.ShardID
 	*e = MessageReactionAddEvent(v)
+	e.ShardID = shardID
 	if e.Member != nil {
 		if e.GuildID != 0 {
 			e.Member.GuildID = e.GuildID
@@ -638,6 +680,14 @@ type PresenceUpdateEvent struct {
 	GatewayPresence
 }
 
+func (e *PresenceUpdateEvent) UnmarshalJSON(buf []byte) error {
+	if err := json.Unmarshal(buf, &e.GatewayPresence); err != nil {
+		return err
+	}
+	e.NewPresence = e.GatewayPresence
+	return nil
+}
+
 // StageInstanceCreateEvent is dispatched when a stage instance is created.
 type StageInstanceCreateEvent struct {
 	ShardID ShardID
@@ -649,6 +699,10 @@ type StageInstanceUpdateEvent struct {
 	ShardID          ShardID
 	OldStageInstance StageInstance `json:"-"`
 	NewStageInstance StageInstance `json:"-"`
+}
+
+func (e *StageInstanceUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewStageInstance)
 }
 
 // StageInstanceDeleteEvent is dispatched when a stage instance is deleted or closed.
@@ -668,6 +722,10 @@ type SubscriptionUpdateEvent struct {
 	ShardID         ShardID
 	OldSubscription Subscription `json:"-"`
 	NewSubscription Subscription `json:"-"`
+}
+
+func (e *SubscriptionUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewSubscription)
 }
 
 // SubscriptionDeleteEvent is dispatched when an application subscription is deleted.
@@ -692,7 +750,9 @@ func (e *TypingStartEvent) UnmarshalJSON(buf []byte) error {
 	if err := json.Unmarshal(buf, &v); err != nil {
 		return err
 	}
+	shardID := e.ShardID
 	*e = TypingStartEvent(v)
+	e.ShardID = shardID
 	if e.Member != nil {
 		if e.GuildID != 0 {
 			e.Member.GuildID = e.GuildID
@@ -709,6 +769,10 @@ type UserUpdateEvent struct {
 	ShardID ShardID
 	OldUser User `json:"-"`
 	NewUser User `json:"-"`
+}
+
+func (e *UserUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewUser)
 }
 
 // VoiceChannelEffectAnimationType represents voice channel effect animation types.
