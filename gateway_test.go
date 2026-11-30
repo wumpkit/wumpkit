@@ -46,3 +46,30 @@ func TestGateway_CloseCodeClassification(t *testing.T) {
 	assert.True(t, isReidentifyCloseCode(4009), "4009 (SessionTimedOut) should be re-identify")
 	assert.False(t, isReidentifyCloseCode(4000), "4000 should not be re-identify")
 }
+
+func TestRequestGuildMembersOptions_MarshalJSON(t *testing.T) {
+	rawAll, err := json.Marshal(RequestGuildMembersOptions{
+		GuildID: 42,
+		Query:   "",
+		Limit:   0,
+	})
+	require.NoError(t, err)
+	var mAll map[string]any
+	require.NoError(t, json.Unmarshal(rawAll, &mAll))
+	qVal, hasQuery := mAll["query"]
+	assert.True(t, hasQuery, "empty query must be emitted when user_ids is omitted")
+	assert.Equal(t, "", qVal)
+	_, hasUserIDs := mAll["user_ids"]
+	assert.False(t, hasUserIDs)
+
+	rawUsers, err := json.Marshal(RequestGuildMembersOptions{
+		GuildID: 42,
+		UserIDs: []Snowflake{10, 20},
+	})
+	require.NoError(t, err)
+	var mUsers map[string]any
+	require.NoError(t, json.Unmarshal(rawUsers, &mUsers))
+	_, hasQueryWhenIDs := mUsers["query"]
+	assert.False(t, hasQueryWhenIDs)
+	assert.Len(t, mUsers["user_ids"], 2)
+}

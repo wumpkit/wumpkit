@@ -438,6 +438,40 @@ type RequestGuildMembersOptions struct {
 	Nonce string `json:"nonce,omitempty"`
 }
 
+// MarshalJSON ensures empty Query is preserved when UserIDs is omitted, as required by Gateway Opcode 8.
+func (o RequestGuildMembersOptions) MarshalJSON() ([]byte, error) {
+	if len(o.UserIDs) > 0 {
+		type alias struct {
+			GuildID   Snowflake   `json:"guild_id"`
+			Limit     int         `json:"limit"`
+			Presences bool        `json:"presences,omitempty"`
+			UserIDs   []Snowflake `json:"user_ids"`
+			Nonce     string      `json:"nonce,omitempty"`
+		}
+		return json.Marshal(alias{
+			GuildID:   o.GuildID,
+			Limit:     o.Limit,
+			Presences: o.Presences,
+			UserIDs:   o.UserIDs,
+			Nonce:     o.Nonce,
+		})
+	}
+	type alias struct {
+		GuildID   Snowflake `json:"guild_id"`
+		Query     string    `json:"query"`
+		Limit     int       `json:"limit"`
+		Presences bool      `json:"presences,omitempty"`
+		Nonce     string    `json:"nonce,omitempty"`
+	}
+	return json.Marshal(alias{
+		GuildID:   o.GuildID,
+		Query:     o.Query,
+		Limit:     o.Limit,
+		Presences: o.Presences,
+		Nonce:     o.Nonce,
+	})
+}
+
 // RequestSoundboardSoundsOptions contains parameters for requesting soundboard sounds for a list of guilds.
 //
 // Reference: https://discord.com/developers/docs/events/gateway-events#request-soundboard-sounds
