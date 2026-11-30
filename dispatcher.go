@@ -165,6 +165,75 @@ type eventTask struct {
 	data      []byte
 }
 
+// shardQueue is an ordered, non-blocking FIFO event queue per shard
+type shardQueue struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	items  []eventTask
+	head   int
+	closed bool
+}
+
+func newShardQueue() *shardQueue {
+	q := &shardQueue{}
+	q.cond = sync.NewCond(&q.mu)
+	return q
+}
+
+func (q *shardQueue) enqueue(task eventTask) bool {
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return false
+	}
+	q.items = append(q.items, task)
+	q.cond.Signal()
+	q.mu.Unlock()
+	return true
+}
+
+func (q *shardQueue) pop() (eventTask, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	for q.head == len(q.items) && !q.closed {
+		q.cond.Wait()
+	}
+	if q.head == len(q.items) && q.closed {
+		return eventTask{}, false
+	}
+
+	task := q.items[q.head]
+	q.items[q.head] = eventTask{}
+	q.head++
+	// compact consumed prefix once at least half of the backing slice is freed
+	if q.head >= 64 && q.head*2 >= len(q.items) {
+		remaining := len(q.items) - q.head
+		copy(q.items, q.items[q.head:])
+		clear(q.items[remaining:])
+		q.items = q.items[:remaining]
+		q.head = 0
+	} else if q.head == len(q.items) {
+		q.items = q.items[:0]
+		q.head = 0
+	}
+	return task, true
+}
+
+func (q *shardQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.cond.Broadcast()
+	q.mu.Unlock()
+}
+
+type dispatchRunnerKey struct{}
+
+type dispatchRunner struct {
+	wg     *sync.WaitGroup
+	logger Logger
+}
+
 // dispatcher manages registration of event handlers and dispatching of events.
 type dispatcher struct {
 	ctx                   context.Context
@@ -176,7 +245,7 @@ type dispatcher struct {
 	closed                atomic.Bool
 	stopCh                chan struct{}
 	queuesMu              sync.Mutex
-	queues                map[ShardID]chan eventTask
+	queues                map[ShardID]*shardQueue
 }
 
 func newDispatcher(
@@ -191,7 +260,7 @@ func newDispatcher(
 		logger:                logger,
 		handlersExecutionMode: mode,
 		handlersManagers:      make(map[GatewayEvent]eventhandlersManager, 80),
-		queues:                make(map[ShardID]chan eventTask),
+		queues:                make(map[ShardID]*shardQueue),
 		stopCh:                make(chan struct{}),
 	}
 
@@ -362,13 +431,13 @@ func (d *dispatcher) Dispatch(shardID ShardID, eventName string, data []byte) {
 	}
 
 	d.queuesMu.Lock()
+	if d.closed.Load() {
+		d.queuesMu.Unlock()
+		return
+	}
 	q, ok := d.queues[shardID]
 	if !ok {
-		if d.closed.Load() {
-			d.queuesMu.Unlock()
-			return
-		}
-		q = make(chan eventTask, 2048)
+		q = newShardQueue()
 		d.queues[shardID] = q
 		d.wg.Add(1)
 		go d.runWorker(q)
@@ -376,30 +445,16 @@ func (d *dispatcher) Dispatch(shardID ShardID, eventName string, data []byte) {
 	d.queuesMu.Unlock()
 
 	d.logger.Debug("event dispatched", "shard_id", shardID, "event", eventName)
-
-	select {
-	case q <- eventTask{shardID: shardID, eventName: eventName, data: data}:
-	default:
-		// queue overflow fallback to avoid blocking websocket read loop
-		go func() {
-			defer func() {
-				_ = recover()
-			}()
-			if d.closed.Load() {
-				return
-			}
-			select {
-			case q <- eventTask{shardID: shardID, eventName: eventName, data: data}:
-			case <-d.stopCh:
-			case <-d.ctx.Done():
-			}
-		}()
-	}
+	q.enqueue(eventTask{shardID: shardID, eventName: eventName, data: data})
 }
 
-func (d *dispatcher) runWorker(ch chan eventTask) {
+func (d *dispatcher) runWorker(q *shardQueue) {
 	defer d.wg.Done()
-	for task := range ch {
+	for {
+		task, ok := q.pop()
+		if !ok {
+			return
+		}
 		d.processEvent(task.shardID, task.eventName, task.data)
 	}
 }
@@ -421,8 +476,12 @@ func (d *dispatcher) processEvent(shardID ShardID, eventName string, data []byte
 	}()
 
 	if hm, ok := d.handlersManagers[GatewayEvent(eventName)]; ok {
+		dispatchCtx := context.WithValue(d.ctx, dispatchRunnerKey{}, &dispatchRunner{
+			wg:     &d.wg,
+			logger: d.logger,
+		})
 		hm.handleEvent(
-			d.ctx,
+			dispatchCtx,
 			d.cache,
 			d.handlersExecutionMode == HandlersExecutionConcurrent,
 			shardID,
@@ -440,9 +499,9 @@ func (d *dispatcher) Shutdown(timeout time.Duration) {
 
 	d.queuesMu.Lock()
 	for _, q := range d.queues {
-		close(q)
+		q.close()
 	}
-	d.queues = make(map[ShardID]chan eventTask)
+	d.queues = make(map[ShardID]*shardQueue)
 	d.queuesMu.Unlock()
 
 	done := make(chan struct{})
@@ -451,10 +510,13 @@ func (d *dispatcher) Shutdown(timeout time.Duration) {
 		close(done)
 	}()
 
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
 	select {
 	case <-done:
 		d.logger.Debug("all in-flight event handlers drained successfully")
-	case <-time.After(timeout):
+	case <-timer.C:
 		d.logger.Warn(
 			"timed out waiting for in-flight event handlers to drain",
 			"timeout",

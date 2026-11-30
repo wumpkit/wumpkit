@@ -16,7 +16,33 @@ package wumpkit
 import (
 	"context"
 	"encoding/json"
+	"runtime/debug"
+	"slices"
+	"sync"
 )
+
+// handlerGroup stores and safely dispatches typed event handlers across goroutines
+type handlerGroup[E any] struct {
+	mu       sync.RWMutex
+	handlers []func(context.Context, E)
+}
+
+func (g *handlerGroup[E]) addHandler(handler any) {
+	g.mu.Lock()
+	g.handlers = append(g.handlers, handler.(func(context.Context, E)))
+	g.mu.Unlock()
+}
+
+func (g *handlerGroup[E]) dispatch(ctx context.Context, evt E, concurrent bool) {
+	g.mu.RLock()
+	if len(g.handlers) == 0 {
+		g.mu.RUnlock()
+		return
+	}
+	handlers := slices.Clone(g.handlers)
+	g.mu.RUnlock()
+	dispatchHandlers(ctx, handlers, evt, concurrent)
+}
 
 // dispatchHandlers executes a slice of event handlers either concurrently (in new goroutines) or sequentially.
 func dispatchHandlers[E any](
@@ -28,14 +54,38 @@ func dispatchHandlers[E any](
 	if len(handlers) == 0 {
 		return
 	}
-	if concurrent {
-		for _, handler := range handlers {
-			go handler(ctx, evt)
-		}
-	} else {
+	if !concurrent {
 		for _, handler := range handlers {
 			handler(ctx, evt)
 		}
+		return
+	}
+
+	runner, _ := ctx.Value(dispatchRunnerKey{}).(*dispatchRunner)
+	for _, handler := range handlers {
+		if runner != nil && runner.wg != nil {
+			runner.wg.Add(1)
+		}
+		go func(h func(context.Context, E)) {
+			if runner != nil && runner.wg != nil {
+				defer runner.wg.Done()
+			}
+			defer func() {
+				if r := recover(); r != nil {
+					if tmErr, ok := r.(*TypeMismatchError); ok {
+						panic(tmErr)
+					}
+					if runner != nil && runner.logger != nil {
+						runner.logger.Error(
+							"Recovered from panic while handling event concurrently",
+							"panic", r,
+							"stack", string(debug.Stack()),
+						)
+					}
+				}
+			}()
+			h(ctx, evt)
+		}(handler)
 	}
 }
 
@@ -44,8 +94,8 @@ func dispatchHandlers[E any](
  *****************************/
 
 type readyHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ReadyEvent)
+	logger Logger
+	handlerGroup[ReadyEvent]
 }
 
 func (h *readyHandlers) handleEvent(
@@ -61,21 +111,22 @@ func (h *readyHandlers) handleEvent(
 		return
 	}
 
-	if cache != nil && cache.CacheFlags().Has(CacheFlagGuilds) {
-		for i := range evt.Guilds {
-			// update unavailable status for existing guilds without overwriting full data
-			if existing, ok := cache.GetGuild(ctx, evt.Guilds[i].ID); ok {
-				existing.Unavailable = evt.Guilds[i].Unavailable
-				cache.AddGuild(ctx, existing)
+	if cache != nil {
+		if cache.CacheFlags().Has(CacheFlagUsers) && evt.User.ID != 0 {
+			cache.AddUser(ctx, evt.User)
+		}
+		if cache.CacheFlags().Has(CacheFlagGuilds) {
+			for i := range evt.Guilds {
+				// update unavailable status for existing guilds without overwriting full data
+				if existing, ok := cache.GetGuild(ctx, evt.Guilds[i].ID); ok {
+					existing.Unavailable = evt.Guilds[i].Unavailable
+					cache.AddGuild(ctx, existing)
+				}
 			}
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *readyHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ReadyEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -83,8 +134,8 @@ func (h *readyHandlers) addHandler(handler any) {
  *****************************/
 
 type resumedHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ResumedEvent)
+	logger Logger
+	handlerGroup[ResumedEvent]
 }
 
 func (h *resumedHandlers) handleEvent(
@@ -99,11 +150,7 @@ func (h *resumedHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "RESUMED", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *resumedHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ResumedEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -111,8 +158,8 @@ func (h *resumedHandlers) addHandler(handler any) {
  *****************************/
 
 type guildCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildCreateEvent)
+	logger Logger
+	handlerGroup[GuildCreateEvent]
 }
 
 func (h *guildCreateHandlers) handleEvent(
@@ -183,11 +230,7 @@ func (h *guildCreateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -195,8 +238,8 @@ func (h *guildCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildUpdateEvent)
+	logger Logger
+	handlerGroup[GuildUpdateEvent]
 }
 
 func (h *guildUpdateHandlers) handleEvent(
@@ -221,11 +264,7 @@ func (h *guildUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -233,8 +272,8 @@ func (h *guildUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildDeleteEvent)
+	logger Logger
+	handlerGroup[GuildDeleteEvent]
 }
 
 func (h *guildDeleteHandlers) handleEvent(
@@ -254,11 +293,7 @@ func (h *guildDeleteHandlers) handleEvent(
 		cache.DelGuild(ctx, evt.ID)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -266,8 +301,8 @@ func (h *guildDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type channelCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ChannelCreateEvent)
+	logger Logger
+	handlerGroup[ChannelCreateEvent]
 }
 
 func (h *channelCreateHandlers) handleEvent(
@@ -287,11 +322,7 @@ func (h *channelCreateHandlers) handleEvent(
 		cache.AddChannel(ctx, evt.Channel)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *channelCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ChannelCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -299,8 +330,8 @@ func (h *channelCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type channelUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ChannelUpdateEvent)
+	logger Logger
+	handlerGroup[ChannelUpdateEvent]
 }
 
 func (h *channelUpdateHandlers) handleEvent(
@@ -327,11 +358,7 @@ func (h *channelUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *channelUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ChannelUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -339,8 +366,8 @@ func (h *channelUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type channelDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ChannelDeleteEvent)
+	logger Logger
+	handlerGroup[ChannelDeleteEvent]
 }
 
 func (h *channelDeleteHandlers) handleEvent(
@@ -360,11 +387,7 @@ func (h *channelDeleteHandlers) handleEvent(
 		cache.DelChannel(ctx, evt.Channel.GetID())
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *channelDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ChannelDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -372,8 +395,8 @@ func (h *channelDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type channelPinsUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ChannelPinsUpdateEvent)
+	logger Logger
+	handlerGroup[ChannelPinsUpdateEvent]
 }
 
 func (h *channelPinsUpdateHandlers) handleEvent(
@@ -388,11 +411,7 @@ func (h *channelPinsUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "CHANNEL_PINS_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *channelPinsUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ChannelPinsUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -400,8 +419,8 @@ func (h *channelPinsUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type threadCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ThreadCreateEvent)
+	logger Logger
+	handlerGroup[ThreadCreateEvent]
 }
 
 func (h *threadCreateHandlers) handleEvent(
@@ -421,11 +440,7 @@ func (h *threadCreateHandlers) handleEvent(
 		cache.AddChannel(ctx, evt.Thread)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *threadCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ThreadCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -433,8 +448,8 @@ func (h *threadCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type threadUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ThreadUpdateEvent)
+	logger Logger
+	handlerGroup[ThreadUpdateEvent]
 }
 
 func (h *threadUpdateHandlers) handleEvent(
@@ -463,11 +478,7 @@ func (h *threadUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *threadUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ThreadUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -475,8 +486,8 @@ func (h *threadUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type threadDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ThreadDeleteEvent)
+	logger Logger
+	handlerGroup[ThreadDeleteEvent]
 }
 
 func (h *threadDeleteHandlers) handleEvent(
@@ -496,11 +507,7 @@ func (h *threadDeleteHandlers) handleEvent(
 		cache.DelChannel(ctx, evt.ID)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *threadDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ThreadDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -508,8 +515,8 @@ func (h *threadDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type threadListSyncHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ThreadListSyncEvent)
+	logger Logger
+	handlerGroup[ThreadListSyncEvent]
 }
 
 func (h *threadListSyncHandlers) handleEvent(
@@ -524,11 +531,7 @@ func (h *threadListSyncHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "THREAD_LIST_SYNC", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *threadListSyncHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ThreadListSyncEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -536,8 +539,8 @@ func (h *threadListSyncHandlers) addHandler(handler any) {
  *****************************/
 
 type threadMemberUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ThreadMemberUpdateEvent)
+	logger Logger
+	handlerGroup[ThreadMemberUpdateEvent]
 }
 
 func (h *threadMemberUpdateHandlers) handleEvent(
@@ -552,11 +555,7 @@ func (h *threadMemberUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "THREAD_MEMBER_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *threadMemberUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ThreadMemberUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -564,8 +563,8 @@ func (h *threadMemberUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type threadMembersUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ThreadMembersUpdateEvent)
+	logger Logger
+	handlerGroup[ThreadMembersUpdateEvent]
 }
 
 func (h *threadMembersUpdateHandlers) handleEvent(
@@ -580,11 +579,7 @@ func (h *threadMembersUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "THREAD_MEMBERS_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *threadMembersUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ThreadMembersUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -592,8 +587,8 @@ func (h *threadMembersUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildMemberAddHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildMemberAddEvent)
+	logger Logger
+	handlerGroup[GuildMemberAddEvent]
 }
 
 func (h *guildMemberAddHandlers) handleEvent(
@@ -618,11 +613,7 @@ func (h *guildMemberAddHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildMemberAddHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildMemberAddEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -630,8 +621,8 @@ func (h *guildMemberAddHandlers) addHandler(handler any) {
  *****************************/
 
 type guildMemberUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildMemberUpdateEvent)
+	logger Logger
+	handlerGroup[GuildMemberUpdateEvent]
 }
 
 func (h *guildMemberUpdateHandlers) handleEvent(
@@ -675,11 +666,7 @@ func (h *guildMemberUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildMemberUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildMemberUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -687,8 +674,8 @@ func (h *guildMemberUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildMemberRemoveHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildMemberRemoveEvent)
+	logger Logger
+	handlerGroup[GuildMemberRemoveEvent]
 }
 
 func (h *guildMemberRemoveHandlers) handleEvent(
@@ -708,11 +695,7 @@ func (h *guildMemberRemoveHandlers) handleEvent(
 		cache.DelMember(ctx, evt.GuildID, evt.User.ID)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildMemberRemoveHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildMemberRemoveEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -720,8 +703,8 @@ func (h *guildMemberRemoveHandlers) addHandler(handler any) {
  *****************************/
 
 type guildMembersChunkHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildMembersChunkEvent)
+	logger Logger
+	handlerGroup[GuildMembersChunkEvent]
 }
 
 func (h *guildMembersChunkHandlers) handleEvent(
@@ -750,11 +733,7 @@ func (h *guildMembersChunkHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildMembersChunkHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildMembersChunkEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -762,8 +741,8 @@ func (h *guildMembersChunkHandlers) addHandler(handler any) {
  *****************************/
 
 type guildRoleCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildRoleCreateEvent)
+	logger Logger
+	handlerGroup[GuildRoleCreateEvent]
 }
 
 func (h *guildRoleCreateHandlers) handleEvent(
@@ -783,11 +762,7 @@ func (h *guildRoleCreateHandlers) handleEvent(
 		cache.AddRole(ctx, evt.Role)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildRoleCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildRoleCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -795,8 +770,8 @@ func (h *guildRoleCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildRoleUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildRoleUpdateEvent)
+	logger Logger
+	handlerGroup[GuildRoleUpdateEvent]
 }
 
 func (h *guildRoleUpdateHandlers) handleEvent(
@@ -821,11 +796,7 @@ func (h *guildRoleUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildRoleUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildRoleUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -833,8 +804,8 @@ func (h *guildRoleUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildRoleDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildRoleDeleteEvent)
+	logger Logger
+	handlerGroup[GuildRoleDeleteEvent]
 }
 
 func (h *guildRoleDeleteHandlers) handleEvent(
@@ -854,11 +825,7 @@ func (h *guildRoleDeleteHandlers) handleEvent(
 		cache.DelRole(ctx, evt.GuildID, evt.RoleID)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildRoleDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildRoleDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -866,8 +833,8 @@ func (h *guildRoleDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type guildEmojisUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildEmojisUpdateEvent)
+	logger Logger
+	handlerGroup[GuildEmojisUpdateEvent]
 }
 
 func (h *guildEmojisUpdateHandlers) handleEvent(
@@ -883,18 +850,30 @@ func (h *guildEmojisUpdateHandlers) handleEvent(
 		return
 	}
 
-	if cache != nil && cache.CacheFlags().Has(CacheFlagEmojis) {
-		for i := range len(evt.NewEmojis) {
-			evt.NewEmojis[i].GuildID = evt.GuildID
-			cache.AddEmoji(ctx, evt.NewEmojis[i])
+	if cache != nil {
+		if oldMap, ok := cache.GetGuildEmojis(ctx, evt.GuildID); ok {
+			oldEmojis := make([]Emoji, 0, len(oldMap))
+			newIDs := make(map[Snowflake]struct{}, len(evt.NewEmojis))
+			for i := range evt.NewEmojis {
+				newIDs[evt.NewEmojis[i].ID] = struct{}{}
+			}
+			for id, oldEmoji := range oldMap {
+				oldEmojis = append(oldEmojis, oldEmoji)
+				if _, exists := newIDs[id]; !exists && cache.CacheFlags().Has(CacheFlagEmojis) {
+					cache.DelEmoji(ctx, evt.GuildID, id)
+				}
+			}
+			evt.OldEmojis = oldEmojis
+		}
+		if cache.CacheFlags().Has(CacheFlagEmojis) {
+			for i := range len(evt.NewEmojis) {
+				evt.NewEmojis[i].GuildID = evt.GuildID
+				cache.AddEmoji(ctx, evt.NewEmojis[i])
+			}
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildEmojisUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildEmojisUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -902,8 +881,8 @@ func (h *guildEmojisUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildStickersUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildStickersUpdateEvent)
+	logger Logger
+	handlerGroup[GuildStickersUpdateEvent]
 }
 
 func (h *guildStickersUpdateHandlers) handleEvent(
@@ -919,18 +898,30 @@ func (h *guildStickersUpdateHandlers) handleEvent(
 		return
 	}
 
-	if cache != nil && cache.CacheFlags().Has(CacheFlagStickers) {
-		for i := range len(evt.NewStickers) {
-			evt.NewStickers[i].GuildID = evt.GuildID
-			cache.AddSticker(ctx, evt.NewStickers[i])
+	if cache != nil {
+		if oldMap, ok := cache.GetGuildStickers(ctx, evt.GuildID); ok {
+			oldStickers := make([]Sticker, 0, len(oldMap))
+			newIDs := make(map[Snowflake]struct{}, len(evt.NewStickers))
+			for i := range evt.NewStickers {
+				newIDs[evt.NewStickers[i].ID] = struct{}{}
+			}
+			for id, oldSticker := range oldMap {
+				oldStickers = append(oldStickers, oldSticker)
+				if _, exists := newIDs[id]; !exists && cache.CacheFlags().Has(CacheFlagStickers) {
+					cache.DelSticker(ctx, evt.GuildID, id)
+				}
+			}
+			evt.OldStickers = oldStickers
+		}
+		if cache.CacheFlags().Has(CacheFlagStickers) {
+			for i := range len(evt.NewStickers) {
+				evt.NewStickers[i].GuildID = evt.GuildID
+				cache.AddSticker(ctx, evt.NewStickers[i])
+			}
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildStickersUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildStickersUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -938,8 +929,8 @@ func (h *guildStickersUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildIntegrationsUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildIntegrationsUpdateEvent)
+	logger Logger
+	handlerGroup[GuildIntegrationsUpdateEvent]
 }
 
 func (h *guildIntegrationsUpdateHandlers) handleEvent(
@@ -960,11 +951,7 @@ func (h *guildIntegrationsUpdateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildIntegrationsUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildIntegrationsUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -972,8 +959,8 @@ func (h *guildIntegrationsUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildAuditLogEntryCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildAuditLogEntryCreateEvent)
+	logger Logger
+	handlerGroup[GuildAuditLogEntryCreateEvent]
 }
 
 func (h *guildAuditLogEntryCreateHandlers) handleEvent(
@@ -994,11 +981,7 @@ func (h *guildAuditLogEntryCreateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildAuditLogEntryCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildAuditLogEntryCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1006,8 +989,8 @@ func (h *guildAuditLogEntryCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildBanAddHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildBanAddEvent)
+	logger Logger
+	handlerGroup[GuildBanAddEvent]
 }
 
 func (h *guildBanAddHandlers) handleEvent(
@@ -1022,11 +1005,7 @@ func (h *guildBanAddHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "GUILD_BAN_ADD", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildBanAddHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildBanAddEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1034,8 +1013,8 @@ func (h *guildBanAddHandlers) addHandler(handler any) {
  *****************************/
 
 type guildBanRemoveHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildBanRemoveEvent)
+	logger Logger
+	handlerGroup[GuildBanRemoveEvent]
 }
 
 func (h *guildBanRemoveHandlers) handleEvent(
@@ -1050,11 +1029,7 @@ func (h *guildBanRemoveHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "GUILD_BAN_REMOVE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildBanRemoveHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildBanRemoveEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1062,8 +1037,8 @@ func (h *guildBanRemoveHandlers) addHandler(handler any) {
  *****************************/
 
 type guildScheduledEventCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildScheduledEventCreateEvent)
+	logger Logger
+	handlerGroup[GuildScheduledEventCreateEvent]
 }
 
 func (h *guildScheduledEventCreateHandlers) handleEvent(
@@ -1084,11 +1059,12 @@ func (h *guildScheduledEventCreateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
 
-func (h *guildScheduledEventCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildScheduledEventCreateEvent)))
+	if cache != nil && cache.CacheFlags().Has(CacheFlagGuildScheduledEvents) {
+		cache.AddGuildScheduledEvent(ctx, evt.GuildScheduledEvent)
+	}
+
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1096,8 +1072,8 @@ func (h *guildScheduledEventCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildScheduledEventUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildScheduledEventUpdateEvent)
+	logger Logger
+	handlerGroup[GuildScheduledEventUpdateEvent]
 }
 
 func (h *guildScheduledEventUpdateHandlers) handleEvent(
@@ -1118,11 +1094,17 @@ func (h *guildScheduledEventUpdateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
 
-func (h *guildScheduledEventUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildScheduledEventUpdateEvent)))
+	if cache != nil {
+		if oldEvt, ok := cache.GetGuildScheduledEvent(ctx, evt.NewGuildScheduledEvent.ID); ok {
+			evt.OldGuildScheduledEvent = oldEvt
+		}
+		if cache.CacheFlags().Has(CacheFlagGuildScheduledEvents) {
+			cache.AddGuildScheduledEvent(ctx, evt.NewGuildScheduledEvent)
+		}
+	}
+
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1130,8 +1112,8 @@ func (h *guildScheduledEventUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildScheduledEventDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildScheduledEventDeleteEvent)
+	logger Logger
+	handlerGroup[GuildScheduledEventDeleteEvent]
 }
 
 func (h *guildScheduledEventDeleteHandlers) handleEvent(
@@ -1152,11 +1134,12 @@ func (h *guildScheduledEventDeleteHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
 
-func (h *guildScheduledEventDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GuildScheduledEventDeleteEvent)))
+	if cache != nil && cache.CacheFlags().Has(CacheFlagGuildScheduledEvents) {
+		cache.DelGuildScheduledEvent(ctx, evt.ID)
+	}
+
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1164,8 +1147,8 @@ func (h *guildScheduledEventDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type guildScheduledEventUserAddHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildScheduledEventUserAddEvent)
+	logger Logger
+	handlerGroup[GuildScheduledEventUserAddEvent]
 }
 
 func (h *guildScheduledEventUserAddHandlers) handleEvent(
@@ -1186,14 +1169,7 @@ func (h *guildScheduledEventUserAddHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildScheduledEventUserAddHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, GuildScheduledEventUserAddEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1201,8 +1177,8 @@ func (h *guildScheduledEventUserAddHandlers) addHandler(handler any) {
  *****************************/
 
 type guildScheduledEventUserRemoveHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildScheduledEventUserRemoveEvent)
+	logger Logger
+	handlerGroup[GuildScheduledEventUserRemoveEvent]
 }
 
 func (h *guildScheduledEventUserRemoveHandlers) handleEvent(
@@ -1223,14 +1199,7 @@ func (h *guildScheduledEventUserRemoveHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildScheduledEventUserRemoveHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, GuildScheduledEventUserRemoveEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1238,8 +1207,8 @@ func (h *guildScheduledEventUserRemoveHandlers) addHandler(handler any) {
  *****************************/
 
 type guildSoundboardSoundCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildSoundboardSoundCreateEvent)
+	logger Logger
+	handlerGroup[GuildSoundboardSoundCreateEvent]
 }
 
 func (h *guildSoundboardSoundCreateHandlers) handleEvent(
@@ -1260,14 +1229,7 @@ func (h *guildSoundboardSoundCreateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildSoundboardSoundCreateHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, GuildSoundboardSoundCreateEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1275,8 +1237,8 @@ func (h *guildSoundboardSoundCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildSoundboardSoundUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildSoundboardSoundUpdateEvent)
+	logger Logger
+	handlerGroup[GuildSoundboardSoundUpdateEvent]
 }
 
 func (h *guildSoundboardSoundUpdateHandlers) handleEvent(
@@ -1297,14 +1259,7 @@ func (h *guildSoundboardSoundUpdateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildSoundboardSoundUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, GuildSoundboardSoundUpdateEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1312,8 +1267,8 @@ func (h *guildSoundboardSoundUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type guildSoundboardSoundDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildSoundboardSoundDeleteEvent)
+	logger Logger
+	handlerGroup[GuildSoundboardSoundDeleteEvent]
 }
 
 func (h *guildSoundboardSoundDeleteHandlers) handleEvent(
@@ -1334,14 +1289,7 @@ func (h *guildSoundboardSoundDeleteHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildSoundboardSoundDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, GuildSoundboardSoundDeleteEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1349,8 +1297,8 @@ func (h *guildSoundboardSoundDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type guildSoundboardSoundsUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GuildSoundboardSoundsUpdateEvent)
+	logger Logger
+	handlerGroup[GuildSoundboardSoundsUpdateEvent]
 }
 
 func (h *guildSoundboardSoundsUpdateHandlers) handleEvent(
@@ -1371,14 +1319,7 @@ func (h *guildSoundboardSoundsUpdateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *guildSoundboardSoundsUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, GuildSoundboardSoundsUpdateEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1386,8 +1327,8 @@ func (h *guildSoundboardSoundsUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type soundboardSoundsHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, SoundboardSoundsEvent)
+	logger Logger
+	handlerGroup[SoundboardSoundsEvent]
 }
 
 func (h *soundboardSoundsHandlers) handleEvent(
@@ -1402,11 +1343,7 @@ func (h *soundboardSoundsHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "SOUNDBOARD_SOUNDS", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *soundboardSoundsHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, SoundboardSoundsEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1414,8 +1351,8 @@ func (h *soundboardSoundsHandlers) addHandler(handler any) {
  *****************************/
 
 type integrationCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, IntegrationCreateEvent)
+	logger Logger
+	handlerGroup[IntegrationCreateEvent]
 }
 
 func (h *integrationCreateHandlers) handleEvent(
@@ -1430,11 +1367,7 @@ func (h *integrationCreateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "INTEGRATION_CREATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *integrationCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, IntegrationCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1442,8 +1375,8 @@ func (h *integrationCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type integrationUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, IntegrationUpdateEvent)
+	logger Logger
+	handlerGroup[IntegrationUpdateEvent]
 }
 
 func (h *integrationUpdateHandlers) handleEvent(
@@ -1458,11 +1391,7 @@ func (h *integrationUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "INTEGRATION_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *integrationUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, IntegrationUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1470,8 +1399,8 @@ func (h *integrationUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type integrationDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, IntegrationDeleteEvent)
+	logger Logger
+	handlerGroup[IntegrationDeleteEvent]
 }
 
 func (h *integrationDeleteHandlers) handleEvent(
@@ -1486,11 +1415,7 @@ func (h *integrationDeleteHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "INTEGRATION_DELETE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *integrationDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, IntegrationDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1498,8 +1423,8 @@ func (h *integrationDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type interactionCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, InteractionCreateEvent)
+	logger Logger
+	handlerGroup[InteractionCreateEvent]
 }
 
 func (h *interactionCreateHandlers) handleEvent(
@@ -1514,11 +1439,7 @@ func (h *interactionCreateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "INTERACTION_CREATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *interactionCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, InteractionCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1526,8 +1447,8 @@ func (h *interactionCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type inviteCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, InviteCreateEvent)
+	logger Logger
+	handlerGroup[InviteCreateEvent]
 }
 
 func (h *inviteCreateHandlers) handleEvent(
@@ -1542,11 +1463,7 @@ func (h *inviteCreateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "INVITE_CREATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *inviteCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, InviteCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1554,8 +1471,8 @@ func (h *inviteCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type inviteDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, InviteDeleteEvent)
+	logger Logger
+	handlerGroup[InviteDeleteEvent]
 }
 
 func (h *inviteDeleteHandlers) handleEvent(
@@ -1570,11 +1487,7 @@ func (h *inviteDeleteHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "INVITE_DELETE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *inviteDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, InviteDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1582,8 +1495,8 @@ func (h *inviteDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type messageCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessageCreateEvent)
+	logger Logger
+	handlerGroup[MessageCreateEvent]
 }
 
 func (h *messageCreateHandlers) handleEvent(
@@ -1603,11 +1516,7 @@ func (h *messageCreateHandlers) handleEvent(
 		cache.AddMessage(ctx, evt.Message)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messageCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessageCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1615,8 +1524,8 @@ func (h *messageCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type messageUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessageUpdateEvent)
+	logger Logger
+	handlerGroup[MessageUpdateEvent]
 }
 
 func (h *messageUpdateHandlers) handleEvent(
@@ -1641,11 +1550,7 @@ func (h *messageUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messageUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessageUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1653,8 +1558,8 @@ func (h *messageUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type messageDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessageDeleteEvent)
+	logger Logger
+	handlerGroup[MessageDeleteEvent]
 }
 
 func (h *messageDeleteHandlers) handleEvent(
@@ -1677,11 +1582,7 @@ func (h *messageDeleteHandlers) handleEvent(
 		cache.DelMessage(ctx, evt.Message.ID)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messageDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessageDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1689,8 +1590,8 @@ func (h *messageDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type messageDeleteBulkHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessageDeleteBulkEvent)
+	logger Logger
+	handlerGroup[MessageDeleteBulkEvent]
 }
 
 func (h *messageDeleteBulkHandlers) handleEvent(
@@ -1712,11 +1613,7 @@ func (h *messageDeleteBulkHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messageDeleteBulkHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessageDeleteBulkEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1724,8 +1621,8 @@ func (h *messageDeleteBulkHandlers) addHandler(handler any) {
  *****************************/
 
 type messageReactionAddHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessageReactionAddEvent)
+	logger Logger
+	handlerGroup[MessageReactionAddEvent]
 }
 
 func (h *messageReactionAddHandlers) handleEvent(
@@ -1740,11 +1637,7 @@ func (h *messageReactionAddHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "MESSAGE_REACTION_ADD", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messageReactionAddHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessageReactionAddEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1752,8 +1645,8 @@ func (h *messageReactionAddHandlers) addHandler(handler any) {
  *****************************/
 
 type messageReactionRemoveHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessageReactionRemoveEvent)
+	logger Logger
+	handlerGroup[MessageReactionRemoveEvent]
 }
 
 func (h *messageReactionRemoveHandlers) handleEvent(
@@ -1774,11 +1667,7 @@ func (h *messageReactionRemoveHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messageReactionRemoveHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessageReactionRemoveEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1786,8 +1675,8 @@ func (h *messageReactionRemoveHandlers) addHandler(handler any) {
  *****************************/
 
 type messageReactionRemoveAllHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessageReactionRemoveAllEvent)
+	logger Logger
+	handlerGroup[MessageReactionRemoveAllEvent]
 }
 
 func (h *messageReactionRemoveAllHandlers) handleEvent(
@@ -1808,11 +1697,7 @@ func (h *messageReactionRemoveAllHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messageReactionRemoveAllHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessageReactionRemoveAllEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1820,8 +1705,8 @@ func (h *messageReactionRemoveAllHandlers) addHandler(handler any) {
  *****************************/
 
 type messageReactionRemoveEmojiHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessageReactionRemoveEmojiEvent)
+	logger Logger
+	handlerGroup[MessageReactionRemoveEmojiEvent]
 }
 
 func (h *messageReactionRemoveEmojiHandlers) handleEvent(
@@ -1842,14 +1727,7 @@ func (h *messageReactionRemoveEmojiHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messageReactionRemoveEmojiHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, MessageReactionRemoveEmojiEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1857,8 +1735,8 @@ func (h *messageReactionRemoveEmojiHandlers) addHandler(handler any) {
  *****************************/
 
 type messagePollVoteAddHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessagePollVoteAddEvent)
+	logger Logger
+	handlerGroup[MessagePollVoteAddEvent]
 }
 
 func (h *messagePollVoteAddHandlers) handleEvent(
@@ -1873,11 +1751,7 @@ func (h *messagePollVoteAddHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "MESSAGE_POLL_VOTE_ADD", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messagePollVoteAddHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessagePollVoteAddEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1885,8 +1759,8 @@ func (h *messagePollVoteAddHandlers) addHandler(handler any) {
  *****************************/
 
 type messagePollVoteRemoveHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, MessagePollVoteRemoveEvent)
+	logger Logger
+	handlerGroup[MessagePollVoteRemoveEvent]
 }
 
 func (h *messagePollVoteRemoveHandlers) handleEvent(
@@ -1907,11 +1781,7 @@ func (h *messagePollVoteRemoveHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *messagePollVoteRemoveHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, MessagePollVoteRemoveEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1919,8 +1789,8 @@ func (h *messagePollVoteRemoveHandlers) addHandler(handler any) {
  *****************************/
 
 type presenceUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, PresenceUpdateEvent)
+	logger Logger
+	handlerGroup[PresenceUpdateEvent]
 }
 
 func (h *presenceUpdateHandlers) handleEvent(
@@ -1935,11 +1805,7 @@ func (h *presenceUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "PRESENCE_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *presenceUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, PresenceUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1947,8 +1813,8 @@ func (h *presenceUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type stageInstanceCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, StageInstanceCreateEvent)
+	logger Logger
+	handlerGroup[StageInstanceCreateEvent]
 }
 
 func (h *stageInstanceCreateHandlers) handleEvent(
@@ -1968,11 +1834,7 @@ func (h *stageInstanceCreateHandlers) handleEvent(
 		cache.AddStageInstance(ctx, evt.StageInstance)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *stageInstanceCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, StageInstanceCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -1980,8 +1842,8 @@ func (h *stageInstanceCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type stageInstanceUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, StageInstanceUpdateEvent)
+	logger Logger
+	handlerGroup[StageInstanceUpdateEvent]
 }
 
 func (h *stageInstanceUpdateHandlers) handleEvent(
@@ -2006,11 +1868,7 @@ func (h *stageInstanceUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *stageInstanceUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, StageInstanceUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2018,8 +1876,8 @@ func (h *stageInstanceUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type stageInstanceDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, StageInstanceDeleteEvent)
+	logger Logger
+	handlerGroup[StageInstanceDeleteEvent]
 }
 
 func (h *stageInstanceDeleteHandlers) handleEvent(
@@ -2039,11 +1897,7 @@ func (h *stageInstanceDeleteHandlers) handleEvent(
 		cache.DelStageInstance(ctx, evt.ChannelID)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *stageInstanceDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, StageInstanceDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2051,8 +1905,8 @@ func (h *stageInstanceDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type subscriptionCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, SubscriptionCreateEvent)
+	logger Logger
+	handlerGroup[SubscriptionCreateEvent]
 }
 
 func (h *subscriptionCreateHandlers) handleEvent(
@@ -2067,11 +1921,7 @@ func (h *subscriptionCreateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "SUBSCRIPTION_CREATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *subscriptionCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, SubscriptionCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2079,8 +1929,8 @@ func (h *subscriptionCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type subscriptionUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, SubscriptionUpdateEvent)
+	logger Logger
+	handlerGroup[SubscriptionUpdateEvent]
 }
 
 func (h *subscriptionUpdateHandlers) handleEvent(
@@ -2095,11 +1945,7 @@ func (h *subscriptionUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "SUBSCRIPTION_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *subscriptionUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, SubscriptionUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2107,8 +1953,8 @@ func (h *subscriptionUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type subscriptionDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, SubscriptionDeleteEvent)
+	logger Logger
+	handlerGroup[SubscriptionDeleteEvent]
 }
 
 func (h *subscriptionDeleteHandlers) handleEvent(
@@ -2123,11 +1969,7 @@ func (h *subscriptionDeleteHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "SUBSCRIPTION_DELETE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *subscriptionDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, SubscriptionDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2135,8 +1977,8 @@ func (h *subscriptionDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type typingStartHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, TypingStartEvent)
+	logger Logger
+	handlerGroup[TypingStartEvent]
 }
 
 func (h *typingStartHandlers) handleEvent(
@@ -2151,11 +1993,7 @@ func (h *typingStartHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "TYPING_START", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *typingStartHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, TypingStartEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2163,8 +2001,8 @@ func (h *typingStartHandlers) addHandler(handler any) {
  *****************************/
 
 type userUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, UserUpdateEvent)
+	logger Logger
+	handlerGroup[UserUpdateEvent]
 }
 
 func (h *userUpdateHandlers) handleEvent(
@@ -2189,11 +2027,7 @@ func (h *userUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *userUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, UserUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2201,8 +2035,8 @@ func (h *userUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type voiceChannelEffectSendHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, VoiceChannelEffectSendEvent)
+	logger Logger
+	handlerGroup[VoiceChannelEffectSendEvent]
 }
 
 func (h *voiceChannelEffectSendHandlers) handleEvent(
@@ -2223,11 +2057,7 @@ func (h *voiceChannelEffectSendHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *voiceChannelEffectSendHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, VoiceChannelEffectSendEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2235,8 +2065,8 @@ func (h *voiceChannelEffectSendHandlers) addHandler(handler any) {
  *****************************/
 
 type voiceStateUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, VoiceStateUpdateEvent)
+	logger Logger
+	handlerGroup[VoiceStateUpdateEvent]
 }
 
 func (h *voiceStateUpdateHandlers) handleEvent(
@@ -2265,11 +2095,7 @@ func (h *voiceStateUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *voiceStateUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, VoiceStateUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2277,8 +2103,8 @@ func (h *voiceStateUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type voiceServerUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, VoiceServerUpdateEvent)
+	logger Logger
+	handlerGroup[VoiceServerUpdateEvent]
 }
 
 func (h *voiceServerUpdateHandlers) handleEvent(
@@ -2293,11 +2119,7 @@ func (h *voiceServerUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "VOICE_SERVER_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *voiceServerUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, VoiceServerUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2305,8 +2127,8 @@ func (h *voiceServerUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type webhooksUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, WebhooksUpdateEvent)
+	logger Logger
+	handlerGroup[WebhooksUpdateEvent]
 }
 
 func (h *webhooksUpdateHandlers) handleEvent(
@@ -2321,11 +2143,7 @@ func (h *webhooksUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "WEBHOOKS_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *webhooksUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, WebhooksUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2333,8 +2151,8 @@ func (h *webhooksUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type applicationCommandPermissionsUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ApplicationCommandPermissionsUpdateEvent)
+	logger Logger
+	handlerGroup[ApplicationCommandPermissionsUpdateEvent]
 }
 
 func (h *applicationCommandPermissionsUpdateHandlers) handleEvent(
@@ -2355,14 +2173,7 @@ func (h *applicationCommandPermissionsUpdateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *applicationCommandPermissionsUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, ApplicationCommandPermissionsUpdateEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2370,8 +2181,8 @@ func (h *applicationCommandPermissionsUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type autoModerationRuleCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, AutoModerationRuleCreateEvent)
+	logger Logger
+	handlerGroup[AutoModerationRuleCreateEvent]
 }
 
 func (h *autoModerationRuleCreateHandlers) handleEvent(
@@ -2397,11 +2208,7 @@ func (h *autoModerationRuleCreateHandlers) handleEvent(
 		cache.AddAutoModerationRule(ctx, evt.AutoModerationRule)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *autoModerationRuleCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, AutoModerationRuleCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2409,8 +2216,8 @@ func (h *autoModerationRuleCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type autoModerationRuleUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, AutoModerationRuleUpdateEvent)
+	logger Logger
+	handlerGroup[AutoModerationRuleUpdateEvent]
 }
 
 func (h *autoModerationRuleUpdateHandlers) handleEvent(
@@ -2441,11 +2248,7 @@ func (h *autoModerationRuleUpdateHandlers) handleEvent(
 		}
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *autoModerationRuleUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, AutoModerationRuleUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2453,8 +2256,8 @@ func (h *autoModerationRuleUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type autoModerationRuleDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, AutoModerationRuleDeleteEvent)
+	logger Logger
+	handlerGroup[AutoModerationRuleDeleteEvent]
 }
 
 func (h *autoModerationRuleDeleteHandlers) handleEvent(
@@ -2480,11 +2283,7 @@ func (h *autoModerationRuleDeleteHandlers) handleEvent(
 		cache.DelAutoModerationRule(ctx, evt.GuildID, evt.ID)
 	}
 
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *autoModerationRuleDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, AutoModerationRuleDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2492,8 +2291,8 @@ func (h *autoModerationRuleDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type autoModerationActionExecutionHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, AutoModerationActionExecutionEvent)
+	logger Logger
+	handlerGroup[AutoModerationActionExecutionEvent]
 }
 
 func (h *autoModerationActionExecutionHandlers) handleEvent(
@@ -2514,14 +2313,7 @@ func (h *autoModerationActionExecutionHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *autoModerationActionExecutionHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, AutoModerationActionExecutionEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2529,8 +2321,8 @@ func (h *autoModerationActionExecutionHandlers) addHandler(handler any) {
  *****************************/
 
 type entitlementCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, EntitlementCreateEvent)
+	logger Logger
+	handlerGroup[EntitlementCreateEvent]
 }
 
 func (h *entitlementCreateHandlers) handleEvent(
@@ -2545,11 +2337,7 @@ func (h *entitlementCreateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "ENTITLEMENT_CREATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *entitlementCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, EntitlementCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2557,8 +2345,8 @@ func (h *entitlementCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type entitlementUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, EntitlementUpdateEvent)
+	logger Logger
+	handlerGroup[EntitlementUpdateEvent]
 }
 
 func (h *entitlementUpdateHandlers) handleEvent(
@@ -2573,11 +2361,7 @@ func (h *entitlementUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "ENTITLEMENT_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *entitlementUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, EntitlementUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2585,8 +2369,8 @@ func (h *entitlementUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type entitlementDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, EntitlementDeleteEvent)
+	logger Logger
+	handlerGroup[EntitlementDeleteEvent]
 }
 
 func (h *entitlementDeleteHandlers) handleEvent(
@@ -2601,11 +2385,7 @@ func (h *entitlementDeleteHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "ENTITLEMENT_DELETE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *entitlementDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, EntitlementDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2613,8 +2393,8 @@ func (h *entitlementDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type channelInfoHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ChannelInfoEvent)
+	logger Logger
+	handlerGroup[ChannelInfoEvent]
 }
 
 func (h *channelInfoHandlers) handleEvent(
@@ -2629,11 +2409,7 @@ func (h *channelInfoHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "CHANNEL_INFO", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *channelInfoHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ChannelInfoEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2641,8 +2417,8 @@ func (h *channelInfoHandlers) addHandler(handler any) {
  *****************************/
 
 type voiceChannelStatusUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, VoiceChannelStatusUpdateEvent)
+	logger Logger
+	handlerGroup[VoiceChannelStatusUpdateEvent]
 }
 
 func (h *voiceChannelStatusUpdateHandlers) handleEvent(
@@ -2663,11 +2439,7 @@ func (h *voiceChannelStatusUpdateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *voiceChannelStatusUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, VoiceChannelStatusUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2675,8 +2447,8 @@ func (h *voiceChannelStatusUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type voiceChannelStartTimeUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, VoiceChannelStartTimeUpdateEvent)
+	logger Logger
+	handlerGroup[VoiceChannelStartTimeUpdateEvent]
 }
 
 func (h *voiceChannelStartTimeUpdateHandlers) handleEvent(
@@ -2697,14 +2469,7 @@ func (h *voiceChannelStartTimeUpdateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *voiceChannelStartTimeUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(
-		h.handlers,
-		handler.(func(context.Context, VoiceChannelStartTimeUpdateEvent)),
-	)
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2712,8 +2477,8 @@ func (h *voiceChannelStartTimeUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type applicationAuthorizedHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ApplicationAuthorizedEvent)
+	logger Logger
+	handlerGroup[ApplicationAuthorizedEvent]
 }
 
 func (h *applicationAuthorizedHandlers) handleEvent(
@@ -2728,11 +2493,7 @@ func (h *applicationAuthorizedHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "APPLICATION_AUTHORIZED", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *applicationAuthorizedHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ApplicationAuthorizedEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2740,8 +2501,8 @@ func (h *applicationAuthorizedHandlers) addHandler(handler any) {
  *****************************/
 
 type applicationDeauthorizedHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, ApplicationDeauthorizedEvent)
+	logger Logger
+	handlerGroup[ApplicationDeauthorizedEvent]
 }
 
 func (h *applicationDeauthorizedHandlers) handleEvent(
@@ -2762,11 +2523,7 @@ func (h *applicationDeauthorizedHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *applicationDeauthorizedHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, ApplicationDeauthorizedEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2774,8 +2531,8 @@ func (h *applicationDeauthorizedHandlers) addHandler(handler any) {
  *****************************/
 
 type rateLimitedHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, RateLimitedEvent)
+	logger Logger
+	handlerGroup[RateLimitedEvent]
 }
 
 func (h *rateLimitedHandlers) handleEvent(
@@ -2790,11 +2547,7 @@ func (h *rateLimitedHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "RATE_LIMITED", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *rateLimitedHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, RateLimitedEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2802,8 +2555,8 @@ func (h *rateLimitedHandlers) addHandler(handler any) {
  *****************************/
 
 type questUserEnrollmentHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, QuestUserEnrollmentEvent)
+	logger Logger
+	handlerGroup[QuestUserEnrollmentEvent]
 }
 
 func (h *questUserEnrollmentHandlers) handleEvent(
@@ -2818,11 +2571,7 @@ func (h *questUserEnrollmentHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "QUEST_USER_ENROLLMENT", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *questUserEnrollmentHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, QuestUserEnrollmentEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2830,8 +2579,8 @@ func (h *questUserEnrollmentHandlers) addHandler(handler any) {
  *****************************/
 
 type lobbyMessageCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, LobbyMessageCreateEvent)
+	logger Logger
+	handlerGroup[LobbyMessageCreateEvent]
 }
 
 func (h *lobbyMessageCreateHandlers) handleEvent(
@@ -2846,11 +2595,7 @@ func (h *lobbyMessageCreateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "LOBBY_MESSAGE_CREATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *lobbyMessageCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, LobbyMessageCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2858,8 +2603,8 @@ func (h *lobbyMessageCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type lobbyMessageUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, LobbyMessageUpdateEvent)
+	logger Logger
+	handlerGroup[LobbyMessageUpdateEvent]
 }
 
 func (h *lobbyMessageUpdateHandlers) handleEvent(
@@ -2874,11 +2619,7 @@ func (h *lobbyMessageUpdateHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "LOBBY_MESSAGE_UPDATE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *lobbyMessageUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, LobbyMessageUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2886,8 +2627,8 @@ func (h *lobbyMessageUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type lobbyMessageDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, LobbyMessageDeleteEvent)
+	logger Logger
+	handlerGroup[LobbyMessageDeleteEvent]
 }
 
 func (h *lobbyMessageDeleteHandlers) handleEvent(
@@ -2902,11 +2643,7 @@ func (h *lobbyMessageDeleteHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "LOBBY_MESSAGE_DELETE", "error", err)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *lobbyMessageDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, LobbyMessageDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2914,8 +2651,8 @@ func (h *lobbyMessageDeleteHandlers) addHandler(handler any) {
  *****************************/
 
 type gameDirectMessageCreateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GameDirectMessageCreateEvent)
+	logger Logger
+	handlerGroup[GameDirectMessageCreateEvent]
 }
 
 func (h *gameDirectMessageCreateHandlers) handleEvent(
@@ -2936,11 +2673,7 @@ func (h *gameDirectMessageCreateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *gameDirectMessageCreateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GameDirectMessageCreateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2948,8 +2681,8 @@ func (h *gameDirectMessageCreateHandlers) addHandler(handler any) {
  *****************************/
 
 type gameDirectMessageUpdateHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GameDirectMessageUpdateEvent)
+	logger Logger
+	handlerGroup[GameDirectMessageUpdateEvent]
 }
 
 func (h *gameDirectMessageUpdateHandlers) handleEvent(
@@ -2970,11 +2703,7 @@ func (h *gameDirectMessageUpdateHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *gameDirectMessageUpdateHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GameDirectMessageUpdateEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }
 
 /*****************************
@@ -2982,8 +2711,8 @@ func (h *gameDirectMessageUpdateHandlers) addHandler(handler any) {
  *****************************/
 
 type gameDirectMessageDeleteHandlers struct {
-	logger   Logger
-	handlers []func(context.Context, GameDirectMessageDeleteEvent)
+	logger Logger
+	handlerGroup[GameDirectMessageDeleteEvent]
 }
 
 func (h *gameDirectMessageDeleteHandlers) handleEvent(
@@ -3004,9 +2733,5 @@ func (h *gameDirectMessageDeleteHandlers) handleEvent(
 		)
 		return
 	}
-	dispatchHandlers(ctx, h.handlers, evt, concurrent)
-}
-
-func (h *gameDirectMessageDeleteHandlers) addHandler(handler any) {
-	h.handlers = append(h.handlers, handler.(func(context.Context, GameDirectMessageDeleteEvent)))
+	h.dispatch(ctx, evt, concurrent)
 }

@@ -2,7 +2,11 @@ package wumpkit
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,4 +122,75 @@ func TestDispatcher_FIFOSequentialOrder(t *testing.T) {
 	for i := range totalEvents {
 		assert.Equal(t, i, order[i], "events should be processed in strict fifo order")
 	}
+}
+
+func TestDispatcher_BurstFIFOPanicAndConcurrentDrain(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+
+	// 1. FIFO ordering across >2048 burst events
+	dSeq := newDispatcher(context.Background(), nil, logger, HandlersExecutionSequential)
+	const total = 3000
+	var mu sync.Mutex
+	order := make([]string, 0, total)
+	doneCh := make(chan struct{})
+
+	dSeq.OnMessageCreate(func(ctx context.Context, evt MessageCreateEvent) {
+		mu.Lock()
+		order = append(order, evt.Message.Content)
+		if len(order) == total {
+			close(doneCh)
+		}
+		mu.Unlock()
+	})
+
+	for i := range total {
+		payload := fmt.Sprintf(`{"id":"%d","channel_id":"1","content":"%d"}`, i+1, i)
+		dSeq.Dispatch(0, string(GatewayEventMessageCreate), []byte(payload))
+	}
+
+	select {
+	case <-doneCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out draining 3000 FIFO events")
+	}
+	dSeq.Shutdown(time.Second)
+
+	for i := range total {
+		assert.Equal(t, strconv.Itoa(i), order[i])
+	}
+
+	// 2. concurrent handler panic recovery and Shutdown drain
+	dConc := newDispatcher(context.Background(), nil, logger, HandlersExecutionConcurrent)
+	var slowFinished atomic.Bool
+	dConc.OnMessageCreate(func(ctx context.Context, evt MessageCreateEvent) {
+		panic("boom in concurrent handler")
+	})
+	dConc.OnMessageCreate(func(ctx context.Context, evt MessageCreateEvent) {
+		time.Sleep(60 * time.Millisecond)
+		slowFinished.Store(true)
+	})
+
+	dConc.Dispatch(0, string(GatewayEventMessageCreate), []byte(`{"id":"10","channel_id":"1","content":"hi"}`))
+	time.Sleep(10 * time.Millisecond)
+	dConc.Shutdown(time.Second)
+	assert.True(t, slowFinished.Load(), "Shutdown must wait for concurrent handlers to drain")
+
+	// 3. concurrent registration and dispatch under -race
+	dRace := newDispatcher(context.Background(), nil, logger, HandlersExecutionSequential)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			dRace.OnMessageCreate(func(ctx context.Context, evt MessageCreateEvent) {})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 50 {
+			dRace.Dispatch(ShardID(i%2), string(GatewayEventMessageCreate), []byte(`{"id":"1","channel_id":"1"}`))
+		}
+	}()
+	wg.Wait()
+	dRace.Shutdown(time.Second)
 }
