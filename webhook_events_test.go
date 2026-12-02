@@ -17,9 +17,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -261,4 +264,34 @@ func TestStartWebhookEvents_LifecycleAndConcurrency(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for webhook events server to shut down")
 	}
+}
+
+func TestWebhookEventsHandler_ConcurrentAndOversizedBody(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	client := wumpkit.New(context.Background(), wumpkit.WithPublicKey(hex.EncodeToString(pub)))
+	handler := client.WebhookEventsHandler()
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"type":0}`))
+			req.Header.Set("X-Signature-Ed25519", strings.Repeat("00", 64))
+			req.Header.Set("X-Signature-Timestamp", "1")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		}()
+	}
+	wg.Wait()
+
+	bigReq := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("a", (10<<20)+10)))
+	bigReq.Header.Set("X-Signature-Ed25519", strings.Repeat("00", 64))
+	bigReq.Header.Set("X-Signature-Timestamp", "1")
+	bigRec := httptest.NewRecorder()
+	handler.ServeHTTP(bigRec, bigReq)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, bigRec.Code)
 }

@@ -57,9 +57,9 @@ type Client struct {
 	logger                 Logger            // logger used throughout the client
 	token                  string            // bot token (without "Bot " prefix)
 	publicKey              string            // application public key for HTTP interaction verification
-	publicKeyBytes         ed25519.PublicKey // pre-parsed ed25519 public key
-	httpServer             *http.Server      // dedicated HTTP interactions server
-	shardManager           *ShardManager     // manages Gateway shard lifecycle
+	publicKeyBytes         ed25519.PublicKey            // pre-parsed ed25519 public key
+	httpServer             atomic.Pointer[http.Server]  // dedicated HTTP interactions server
+	shardManager           *ShardManager                // manages Gateway shard lifecycle
 	*requester                               // REST API client
 	CacheManager                             // CacheManager for caching discord entities
 	*dispatcher                              // event dispatcher
@@ -336,6 +336,7 @@ func (c *Client) StartGateway(options ...GatewayStartOption) error {
 
 	// start all configured shards
 	if err := c.shardManager.Start(c.ctx, totalShards); err != nil {
+		c.Shutdown()
 		return err
 	}
 
@@ -427,11 +428,19 @@ func (c *Client) StartBothWithSignals(
 	}
 }
 
+func (c *Client) setContext(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if c.cancel != nil {
+		c.cancel()
+	}
+	c.ctx, c.cancel = context.WithCancel(ctx)
+}
+
 // StartCluster initializes and starts the client for a specific cluster (subset of shards).
 func (c *Client) StartCluster(ctx context.Context, totalShards int, shardIDs ...int) error {
-	if ctx != nil {
-		c.ctx = ctx
-	}
+	c.setContext(ctx)
 	if c.shardManager != nil {
 		c.shardManager.totalShards = totalShards
 		c.shardManager.shardIDs = shardIDs
@@ -441,9 +450,7 @@ func (c *Client) StartCluster(ctx context.Context, totalShards int, shardIDs ...
 
 // StartShards initializes and starts specific shards on this client instance.
 func (c *Client) StartShards(ctx context.Context, shardIDs ...int) error {
-	if ctx != nil {
-		c.ctx = ctx
-	}
+	c.setContext(ctx)
 	if c.shardManager != nil {
 		c.shardManager.shardIDs = shardIDs
 	}
@@ -478,10 +485,10 @@ func (c *Client) Shutdown() {
 		if c.requester != nil {
 			c.requester.Shutdown()
 		}
-		if c.httpServer != nil {
+		if srv := c.httpServer.Load(); srv != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = c.httpServer.Shutdown(shutdownCtx)
+			_ = srv.Shutdown(shutdownCtx)
 		}
 	})
 }
@@ -631,6 +638,26 @@ func (c *Client) UpdatePresence(presence GatewayPresenceUpdate) error {
 	return nil
 }
 
+func (c *Client) shardForGuild(guildID Snowflake) (*Shard, error) {
+	if c.shardManager == nil {
+		return nil, errors.New("client: shard manager is not started")
+	}
+	totalShards := c.shardManager.TotalShards()
+	if totalShards <= 0 {
+		totalShards = c.shardManager.ShardCount()
+	}
+	shardID := GuildShardID(guildID, totalShards)
+	if shard := c.shardManager.ShardByID(shardID); shard != nil {
+		return shard, nil
+	}
+	// fallback to first managed shard if exact shard is not in this cluster
+	shards := c.shardManager.Shards()
+	if len(shards) == 0 {
+		return nil, errors.New("client: no active shards")
+	}
+	return shards[0], nil
+}
+
 // UpdateVoiceState joins, moves, or disconnects the client from a voice channel in a guild.
 //
 // Reference: https://discord.com/developers/docs/events/gateway-events#update-voice-state
@@ -639,19 +666,9 @@ func (c *Client) UpdateVoiceState(
 	channelID *Snowflake,
 	selfMute, selfDeaf bool,
 ) error {
-	if c.shardManager == nil {
-		return errors.New("client: shard manager is not started")
-	}
-	totalShards := c.shardManager.ShardCount()
-	shardID := GuildShardID(guildID, totalShards)
-	shard := c.shardManager.ShardByID(shardID)
-	if shard == nil {
-		// fallback to first shard if exact shard not in this cluster
-		shards := c.shardManager.Shards()
-		if len(shards) == 0 {
-			return errors.New("client: no active shards")
-		}
-		shard = shards[0]
+	shard, err := c.shardForGuild(guildID)
+	if err != nil {
+		return err
 	}
 	return shard.UpdateVoiceState(guildID, channelID, selfMute, selfDeaf)
 }
@@ -660,18 +677,9 @@ func (c *Client) UpdateVoiceState(
 //
 // Reference: https://discord.com/developers/docs/events/gateway-events#request-guild-members
 func (c *Client) RequestGuildMembers(opts RequestGuildMembersOptions) error {
-	if c.shardManager == nil {
-		return errors.New("client: shard manager is not started")
-	}
-	totalShards := c.shardManager.ShardCount()
-	shardID := GuildShardID(opts.GuildID, totalShards)
-	shard := c.shardManager.ShardByID(shardID)
-	if shard == nil {
-		shards := c.shardManager.Shards()
-		if len(shards) == 0 {
-			return errors.New("client: no active shards")
-		}
-		shard = shards[0]
+	shard, err := c.shardForGuild(opts.GuildID)
+	if err != nil {
+		return err
 	}
 	return shard.RequestGuildMembers(opts)
 }
@@ -683,29 +691,37 @@ func (c *Client) RequestSoundboardSounds(guildIDs []Snowflake) error {
 	if c.shardManager == nil {
 		return errors.New("client: shard manager is not started")
 	}
-	shards := c.shardManager.Shards()
-	if len(shards) == 0 {
-		return errors.New("client: no active shards")
+	if len(guildIDs) == 0 {
+		return nil
 	}
-	return shards[0].RequestSoundboardSounds(guildIDs)
+
+	var order []*Shard
+	grouped := make(map[*Shard][]Snowflake)
+	for _, gid := range guildIDs {
+		shard, err := c.shardForGuild(gid)
+		if err != nil {
+			return err
+		}
+		if _, seen := grouped[shard]; !seen {
+			order = append(order, shard)
+		}
+		grouped[shard] = append(grouped[shard], gid)
+	}
+	for _, shard := range order {
+		if err := shard.RequestSoundboardSounds(grouped[shard]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RequestChannelInfo requests ephemeral channel data for channels in a guild.
 //
 // Reference: https://discord.com/developers/docs/events/gateway-events#request-channel-info
 func (c *Client) RequestChannelInfo(opts RequestChannelInfoOptions) error {
-	if c.shardManager == nil {
-		return errors.New("client: shard manager is not started")
-	}
-	totalShards := c.shardManager.ShardCount()
-	shardID := GuildShardID(opts.GuildID, totalShards)
-	shard := c.shardManager.ShardByID(shardID)
-	if shard == nil {
-		shards := c.shardManager.Shards()
-		if len(shards) == 0 {
-			return errors.New("client: no active shards")
-		}
-		shard = shards[0]
+	shard, err := c.shardForGuild(opts.GuildID)
+	if err != nil {
+		return err
 	}
 	return shard.RequestChannelInfo(opts)
 }

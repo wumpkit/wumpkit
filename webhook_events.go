@@ -238,24 +238,28 @@ func (c *Client) WebhookEventsHandler() http.Handler {
 			return
 		}
 
-		// read body
+		const maxWebhookBodySize = 10 << 20
+		r.Body = http.MaxBytesReader(w, r.Body, maxWebhookBodySize)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "failed reading body", http.StatusBadRequest)
 			return
 		}
 
-		// verify signature against client's public key
-		if len(c.publicKeyBytes) != ed25519.PublicKeySize && c.publicKey != "" {
-			if b, err := hex.DecodeString(
-				c.publicKey,
-			); err == nil &&
-				len(b) == ed25519.PublicKeySize {
-				c.publicKeyBytes = ed25519.PublicKey(b)
+		// verify signature using immutable key copy to avoid concurrent writes across requests
+		pubKey := c.publicKeyBytes
+		if len(pubKey) != ed25519.PublicKeySize && c.publicKey != "" {
+			if b, err := hex.DecodeString(c.publicKey); err == nil && len(b) == ed25519.PublicKeySize {
+				pubKey = ed25519.PublicKey(b)
 			}
 		}
 
-		if len(c.publicKeyBytes) != ed25519.PublicKeySize {
+		if len(pubKey) != ed25519.PublicKeySize {
 			if c.logger != nil {
 				c.logger.Error(
 					"webhook event received but client has no valid PublicKey configured",
@@ -269,7 +273,7 @@ func (c *Client) WebhookEventsHandler() http.Handler {
 			return
 		}
 
-		if !VerifyWebhookEventWithKey(c.publicKeyBytes, timestamp, body, signature) {
+		if !VerifyWebhookEventWithKey(pubKey, timestamp, body, signature) {
 			http.Error(w, "invalid request signature", http.StatusUnauthorized)
 			return
 		}
@@ -468,7 +472,7 @@ func (c *Client) StartWebhookEvents(addr string, options ...WebhookEventsStartOp
 			server.Handler = mux
 		}
 	}
-	c.httpServer = server
+	c.httpServer.Store(server)
 
 	errChan := make(chan error, 1)
 	go func() {
