@@ -2,11 +2,18 @@ package wumpkit
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/json"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -307,4 +314,524 @@ func TestDefaultShardsRateLimiter_Close(t *testing.T) {
 	limiter.Close()
 	// multiple close calls must be safe and idempotent
 	limiter.Close()
+}
+
+func TestDefaultShardsRateLimiter_SlidingSpacing(t *testing.T) {
+	limiter := NewDefaultShardsRateLimiter(1, 50*time.Millisecond)
+	defer limiter.Close()
+
+	require.NoError(t, limiter.WaitShard(context.Background(), 0))
+	start := time.Now()
+	require.NoError(t, limiter.WaitShard(context.Background(), 0))
+	assert.GreaterOrEqual(t, time.Since(start), 45*time.Millisecond)
+}
+
+func TestShard_ZlibStreamMultiMessageAndSplitFlush(t *testing.T) {
+	s := newShard(
+		0, 1, "test_token", GatewayIntentGuilds,
+		slog.Default(), nil, nil,
+		GatewayCompressionZlibStream, IdentifyProperties{},
+		"wss://gateway.discord.gg", nil,
+	)
+	defer func() { _ = s.Shutdown() }()
+
+	var wire bytes.Buffer
+	zw := zlib.NewWriter(&wire)
+
+	messages := []string{
+		`{"op":0,"s":1,"t":"READY","d":{"session_id":"s1","resume_gateway_url":"wss://r.discord.gg","guild_hashes":{"a":"1234567890"}}}`,
+		`{"op":0,"s":2,"t":"GUILD_CREATE","d":{"id":"1234567890","name":"Shared dictionary backreference payload test string repeated repeated"}}`,
+		`{"op":0,"s":3,"t":"MESSAGE_CREATE","d":{"id":"999999","channel_id":"1234567890","content":"Shared dictionary backreference payload test string repeated repeated!"}}`,
+	}
+
+	var packets [][]byte
+	for _, msg := range messages {
+		wire.Reset()
+		_, err := zw.Write([]byte(msg))
+		require.NoError(t, err)
+		require.NoError(t, zw.Flush())
+		packets = append(packets, append([]byte(nil), wire.Bytes()...))
+	}
+
+	got1, err := s.decompressZlib(packets[0])
+	require.NoError(t, err)
+	assert.Equal(t, messages[0], string(got1))
+
+	got2, err := s.decompressZlib(packets[1])
+	require.NoError(t, err)
+	assert.Equal(t, messages[1], string(got2))
+
+	// split the third message mid-flush suffix across two chunks
+	splitAt := len(packets[2]) - 2
+	partial, err := s.decompressZlib(packets[2][:splitAt])
+	require.NoError(t, err)
+	assert.Nil(t, partial)
+
+	got3, err := s.decompressZlib(packets[2][splitAt:])
+	require.NoError(t, err)
+	assert.Equal(t, messages[2], string(got3))
+}
+
+func TestShard_ZstdStreamMultiMessageAndMultiBlock(t *testing.T) {
+	s := newShard(
+		0, 1, "test_token", GatewayIntentGuilds,
+		slog.Default(), nil, nil,
+		GatewayCompressionZstdStream, IdentifyProperties{},
+		"wss://gateway.discord.gg", nil,
+	)
+	defer func() { _ = s.Shutdown() }()
+
+	var wire bytes.Buffer
+	enc, err := zstd.NewWriter(&wire)
+	require.NoError(t, err)
+
+	msg1 := `{"op":0,"s":1,"t":"READY","d":{"session_id":"z1","payload":"` + strings.Repeat("alpha_beta_gamma_", 40) + `"}}`
+	msg2 := `{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"content":"` + strings.Repeat("alpha_beta_gamma_", 40) + `_delta"}}`
+	// exceed 128 KiB zstd block limit so one websocket frame contains multiple blocks
+	largeMsg := `{"op":0,"s":3,"t":"GUILD_MEMBERS_CHUNK","d":{"data":"` + strings.Repeat("0123456789abcdef", 12000) + `"}}`
+
+	for _, want := range []string{msg1, msg2, largeMsg} {
+		wire.Reset()
+		_, err := enc.Write([]byte(want))
+		require.NoError(t, err)
+		require.NoError(t, enc.Flush())
+
+		got, err := s.decompressZstd(wire.Bytes())
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got))
+	}
+}
+
+func TestShard_HandshakeReconnectResumeAndZombieRecovery(t *testing.T) {
+	var connCount atomic.Int32
+	var resumeCount atomic.Int32
+	var gotIdentify atomic.Bool
+	var readyHandlerObservedSession atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+
+		attempt := connCount.Add(1)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+
+		// send HELLO with short heartbeat interval to verify zombie timeout recovery
+		if err := conn.Write(ctx, websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":60}}`)); err != nil {
+			return
+		}
+
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var opPayload struct {
+			Op int `json:"op"`
+			D  struct {
+				SessionID string `json:"session_id"`
+				Seq       int64  `json:"seq"`
+			} `json:"d"`
+		}
+		if err := json.Unmarshal(raw, &opPayload); err != nil {
+			return
+		}
+
+		if attempt == 1 {
+			if opPayload.Op != int(gatewayOpcodeIdentify) {
+				return
+			}
+			gotIdentify.Store(true)
+			readyPayload, _ := json.Marshal(map[string]any{
+				"op": 0,
+				"s":  1,
+				"t":  "READY",
+				"d": map[string]any{
+					"v":                  10,
+					"session_id":         "sess-abc",
+					"resume_gateway_url": "ws://" + r.Host,
+					"user":               map[string]any{"id": "123", "username": "bot"},
+					"guilds":             []any{},
+				},
+			})
+			if err := conn.Write(ctx, websocket.MessageText, readyPayload); err != nil {
+				return
+			}
+			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"op":7,"d":null}`))
+			return
+		}
+
+		if opPayload.Op == int(gatewayOpcodeResume) && opPayload.D.SessionID == "sess-abc" {
+			n := resumeCount.Add(1)
+			if opPayload.D.Seq != int64(n) {
+				return
+			}
+			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"op":0,"s":2,"t":"RESUMED","d":{}}`))
+			if n == 1 {
+				// omit HeartbeatACK so zombie detection fires and reconnects
+				<-ctx.Done()
+				return
+			}
+			<-r.Context().Done()
+		}
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	logger := slog.New(slog.DiscardHandler)
+	d := newDispatcher(context.Background(), nil, logger, HandlersExecutionSequential)
+	defer d.Shutdown(time.Second)
+
+	readyDone := make(chan struct{}, 1)
+	resumedDone := make(chan struct{}, 2)
+
+	var shardRef *Shard
+	d.OnReady(func(ctx context.Context, evt ReadyEvent) {
+		if shardRef != nil && shardRef.SessionID() == "sess-abc" {
+			readyHandlerObservedSession.Store(true)
+		}
+		select {
+		case readyDone <- struct{}{}:
+		default:
+		}
+	})
+	d.OnResumed(func(ctx context.Context, evt ResumedEvent) {
+		select {
+		case resumedDone <- struct{}{}:
+		default:
+		}
+	})
+
+	limiter := NewDefaultShardsRateLimiter(1, 5*time.Millisecond)
+	defer limiter.Close()
+
+	shardRef = newShard(
+		0, 1, "test_token", GatewayIntentGuilds,
+		logger, d, limiter,
+		GatewayCompressionNone, IdentifyProperties{OS: "linux", Browser: "wumpkit", Device: "wumpkit"},
+		wsURL, nil,
+	)
+	defer func() { _ = shardRef.Shutdown() }()
+
+	require.NoError(t, shardRef.connect(context.Background()))
+
+	select {
+	case <-readyDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for READY")
+	}
+
+	assert.True(t, gotIdentify.Load())
+	assert.True(t, readyHandlerObservedSession.Load(), "session metadata must be updated before dispatching READY")
+
+	for i := range 2 {
+		select {
+		case <-resumedDone:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for RESUMED #%d", i+1)
+		}
+	}
+	assert.GreaterOrEqual(t, resumeCount.Load(), int32(2))
+}
+
+func TestShardManager_RestartShardAndPartialStartCleanup(t *testing.T) {
+	var connections atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		connections.Add(1)
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":60000}}`))
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	logger := slog.New(slog.DiscardHandler)
+	d := newDispatcher(context.Background(), nil, logger, HandlersExecutionSequential)
+	defer d.Shutdown(time.Second)
+
+	limiter := NewDefaultShardsRateLimiter(1, time.Millisecond)
+	sm := NewShardManager(
+		"token", logger, d,
+		WithShardManagerGatewayURL(wsURL),
+		WithShardManagerCompression(GatewayCompressionNone),
+		WithShardManagerIdentifyRateLimiter(limiter),
+	)
+	defer sm.Shutdown()
+
+	require.NoError(t, sm.Start(context.Background(), 2))
+	assert.Error(t, sm.Start(context.Background(), 2), "starting an already-started ShardManager must error")
+	assert.Equal(t, 2, sm.ShardCount())
+	assert.Equal(t, 2, sm.TotalShards())
+
+	oldShard := sm.ShardByID(0)
+	require.NotNil(t, oldShard)
+	require.NoError(t, sm.RestartShard(context.Background(), 0))
+	restarted := sm.ShardByID(0)
+	require.NotNil(t, restarted)
+	assert.NotSame(t, oldShard, restarted)
+	assert.False(t, restarted.closed.Load())
+	assert.True(t, restarted.IsConnected())
+
+	require.NoError(t, sm.RestartAll(context.Background()))
+	assert.GreaterOrEqual(t, connections.Load(), int32(5))
+
+	// verify Start cleans up already-connected shards if a later dial fails
+	failSM := NewShardManager(
+		"token", logger, d,
+		WithShardManagerGatewayURL("ws://127.0.0.1:1"),
+		WithShardManagerCompression(GatewayCompressionNone),
+	)
+	err := failSM.Start(context.Background(), 2)
+	assert.Error(t, err)
+	assert.Equal(t, 0, failSM.ShardCount())
+}
+
+func TestShard_InvalidSessionImmediateHeartbeatAndFatalClose(t *testing.T) {
+	// 1. Op 9 Invalid Session (false clears session -> Identify; true preserves session -> Resume)
+	//    plus Op 1 immediate heartbeat response
+	var attempt atomic.Int32
+	var sawImmediateHeartbeat atomic.Bool
+	var secondOp atomic.Int32
+	var secondSession atomic.Value
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+
+		n := attempt.Add(1)
+		if err := conn.Write(ctx, websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":60000}}`)); err != nil {
+			return
+		}
+
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var msg struct {
+			Op int `json:"op"`
+			D  struct {
+				SessionID string `json:"session_id"`
+			} `json:"d"`
+		}
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return
+		}
+
+		if n == 1 {
+			// trigger Op 1 immediate heartbeat and verify shard replies with Op 1
+			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"op":1,"d":null}`))
+			_, hbRaw, err := conn.Read(ctx)
+			if err == nil {
+				var hb struct {
+					Op int `json:"op"`
+				}
+				if json.Unmarshal(hbRaw, &hb) == nil && hb.Op == int(gatewayOpcodeHeartbeat) {
+					sawImmediateHeartbeat.Store(true)
+				}
+			}
+
+			// send READY then non-resumable InvalidSession (Op 9 false)
+			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"op":0,"s":7,"t":"READY","d":{"session_id":"old-sess"}}`))
+			time.Sleep(15 * time.Millisecond)
+			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"op":9,"d":false}`))
+			return
+		}
+
+		secondOp.Store(int32(msg.Op))
+		secondSession.Store(msg.D.SessionID)
+		if n == 2 {
+			// fatal close code 4004 must terminate reconnect attempts cleanly
+			_ = conn.Close(websocket.StatusCode(4004), "auth failed")
+			return
+		}
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	logger := slog.New(slog.DiscardHandler)
+	d := newDispatcher(context.Background(), nil, logger, HandlersExecutionSequential)
+	defer d.Shutdown(time.Second)
+
+	limiter := NewDefaultShardsRateLimiter(1, time.Millisecond)
+	defer limiter.Close()
+
+	s := newShard(0, 1, "t", GatewayIntentGuilds, logger, d, limiter, GatewayCompressionNone, IdentifyProperties{}, wsURL, nil)
+	defer func() { _ = s.Shutdown() }()
+	require.NoError(t, s.connect(context.Background()))
+
+	assert.Eventually(t, func() bool {
+		return attempt.Load() == 2 && secondOp.Load() == int32(gatewayOpcodeIdentify)
+	}, 7*time.Second, 20*time.Millisecond)
+
+	assert.True(t, sawImmediateHeartbeat.Load())
+	assert.Empty(t, secondSession.Load(), "non-resumable Op 9 must clear previous session_id")
+
+	// give enough time to verify fatal close code 4004 does not trigger attempt #3
+	time.Sleep(400 * time.Millisecond)
+	assert.Equal(t, int32(2), attempt.Load())
+}
+
+func TestShard_LiveCompressedStreamReadLoop(t *testing.T) {
+	for _, compression := range []GatewayCompression{
+		GatewayCompressionZlibStream,
+		GatewayCompressionZstdStream,
+	} {
+		t.Run(string(compression), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.CloseNow()
+
+				ctx := r.Context()
+				sendCompressed := func(writePayload func(ioTarget *bytes.Buffer) error) error {
+					var buf bytes.Buffer
+					if err := writePayload(&buf); err != nil {
+						return err
+					}
+					return conn.Write(ctx, websocket.MessageBinary, buf.Bytes())
+				}
+
+				hello := `{"op":10,"d":{"heartbeat_interval":60000}}`
+				ready := `{"op":0,"s":1,"t":"READY","d":{"session_id":"comp-s1"}}`
+				msgCreate := `{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":"90","channel_id":"80","content":"compressed-ok"}}`
+
+				if compression == GatewayCompressionZlibStream {
+					var wire bytes.Buffer
+					zw := zlib.NewWriter(&wire)
+					for _, raw := range []string{hello, ready, msgCreate} {
+						err := sendCompressed(func(b *bytes.Buffer) error {
+							wire.Reset()
+							if _, err := zw.Write([]byte(raw)); err != nil {
+								return err
+							}
+							if err := zw.Flush(); err != nil {
+								return err
+							}
+							b.Write(wire.Bytes())
+							return nil
+						})
+						if err != nil {
+							return
+						}
+					}
+				} else {
+					var wire bytes.Buffer
+					enc, _ := zstd.NewWriter(&wire)
+					for _, raw := range []string{hello, ready, msgCreate} {
+						err := sendCompressed(func(b *bytes.Buffer) error {
+							wire.Reset()
+							if _, err := enc.Write([]byte(raw)); err != nil {
+								return err
+							}
+							if err := enc.Flush(); err != nil {
+								return err
+							}
+							b.Write(wire.Bytes())
+							return nil
+						})
+						if err != nil {
+							return
+						}
+					}
+				}
+				<-ctx.Done()
+			}))
+			defer srv.Close()
+
+			wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+			logger := slog.New(slog.DiscardHandler)
+			d := newDispatcher(context.Background(), nil, logger, HandlersExecutionSequential)
+			defer d.Shutdown(time.Second)
+
+			gotContent := make(chan string, 1)
+			d.OnMessageCreate(func(ctx context.Context, evt MessageCreateEvent) {
+				select {
+				case gotContent <- evt.Message.Content:
+				default:
+				}
+			})
+
+			s := newShard(0, 1, "t", GatewayIntentGuilds, logger, d, nil, compression, IdentifyProperties{}, wsURL, nil)
+			defer func() { _ = s.Shutdown() }()
+			require.NoError(t, s.connect(context.Background()))
+
+			select {
+			case got := <-gotContent:
+				assert.Equal(t, "compressed-ok", got)
+			case <-time.After(2 * time.Second):
+				t.Fatalf("timed out waiting for compressed dispatch (%s)", compression)
+			}
+			assert.Equal(t, "comp-s1", s.SessionID())
+		})
+	}
+}
+
+func TestShard_ResumeURLFallbackAndManagerOperations(t *testing.T) {
+	var sawFallbackIdentify atomic.Bool
+	var presenceCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":60000}}`))
+		for {
+			_, raw, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var payload struct {
+				Op int `json:"op"`
+			}
+			if json.Unmarshal(raw, &payload) == nil {
+				if payload.Op == int(gatewayOpcodeIdentify) {
+					sawFallbackIdentify.Store(true)
+				} else if payload.Op == int(gatewayOpcodePresenceUpdate) {
+					presenceCount.Add(1)
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	logger := slog.New(slog.DiscardHandler)
+	d := newDispatcher(context.Background(), nil, logger, HandlersExecutionSequential)
+	defer d.Shutdown(time.Second)
+
+	// test fallback when stored resumeURL is unreachable
+	s := newShard(0, 1, "t", GatewayIntentGuilds, logger, d, nil, GatewayCompressionNone, IdentifyProperties{}, wsURL, nil)
+	s.setSession("dead-sess", "ws://127.0.0.1:1")
+	s.seq.Store(42)
+	s.reconnect(true, s.connGen.Load())
+	assert.Eventually(t, func() bool {
+		return sawFallbackIdentify.Load()
+	}, 4*time.Second, 20*time.Millisecond)
+	_ = s.Shutdown()
+
+	// test AddShard, RemoveShard, UpdatePresence
+	sm := NewShardManager("t", logger, d, WithShardManagerGatewayURL(wsURL), WithShardManagerCompression(GatewayCompressionNone))
+	defer sm.Shutdown()
+	added, err := sm.AddShard(context.Background(), 3, 4)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sm.ShardCount())
+	require.NoError(t, added.UpdatePresence(GatewayPresenceUpdate{Status: UserStatusOnline}))
+	assert.Eventually(t, func() bool { return presenceCount.Load() >= 1 }, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, sm.RemoveShard(3))
+	assert.Equal(t, 0, sm.ShardCount())
 }

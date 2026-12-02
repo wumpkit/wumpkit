@@ -15,7 +15,7 @@ package wumpkit
 
 import (
 	"bytes"
-	"compress/zlib"
+	"compress/flate"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,51 +44,33 @@ type ShardsIdentifyRateLimiter interface {
 	Wait(ctx context.Context) error
 }
 
-// DefaultShardsRateLimiter implements a concurrent token bucket rate limiter for Gateway Identify.
+// DefaultShardsRateLimiter implements a concurrent sliding-interval rate limiter for Gateway Identify.
 type DefaultShardsRateLimiter struct {
 	maxConcurrency int
 	interval       time.Duration
-	buckets        []chan struct{}
+	mu             sync.Mutex
+	nextAllowed    []time.Time
 	stopChan       chan struct{}
 	closed         sync.Once
 }
 
 var _ ShardsIdentifyRateLimiter = (*DefaultShardsRateLimiter)(nil)
 
-// NewDefaultShardsRateLimiter creates a new concurrent token bucket rate limiter.
+// NewDefaultShardsRateLimiter creates a new concurrent rate limiter.
 func NewDefaultShardsRateLimiter(r int, interval time.Duration) *DefaultShardsRateLimiter {
 	r = max(1, r)
-	rl := &DefaultShardsRateLimiter{
+	if interval < 0 {
+		interval = 0
+	}
+	return &DefaultShardsRateLimiter{
 		maxConcurrency: r,
 		interval:       interval,
-		buckets:        make([]chan struct{}, r),
+		nextAllowed:    make([]time.Time, r),
 		stopChan:       make(chan struct{}),
 	}
-	for i := range r {
-		ch := make(chan struct{}, 1)
-		ch <- struct{}{}
-		rl.buckets[i] = ch
-
-		go func(bucketChan chan struct{}) {
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					select {
-					case bucketChan <- struct{}{}:
-					default:
-					}
-				case <-rl.stopChan:
-					return
-				}
-			}
-		}(ch)
-	}
-	return rl
 }
 
-// close stops all background refill tickers
+// Close stops all pending waiters cleanly.
 func (rl *DefaultShardsRateLimiter) Close() {
 	rl.closed.Do(func() {
 		close(rl.stopChan)
@@ -102,6 +84,10 @@ func (rl *DefaultShardsRateLimiter) Wait(ctx context.Context) error {
 
 // WaitShard blocks until a token in the shard's bucket (shardID % maxConcurrency) is available.
 func (rl *DefaultShardsRateLimiter) WaitShard(ctx context.Context, shardID int) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	bucket := 0
 	if rl.maxConcurrency > 1 {
 		bucket = shardID % rl.maxConcurrency
@@ -110,16 +96,37 @@ func (rl *DefaultShardsRateLimiter) WaitShard(ctx context.Context, shardID int) 
 		}
 	}
 
-	ch := rl.buckets[bucket]
-	if ctx == nil {
-		<-ch
-		return nil
-	}
-	select {
-	case <-ch:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	for {
+		select {
+		case <-rl.stopChan:
+			return errors.New("shards identify rate limiter closed")
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		rl.mu.Lock()
+		now := time.Now()
+		target := rl.nextAllowed[bucket]
+		if !now.Before(target) {
+			rl.nextAllowed[bucket] = now.Add(rl.interval)
+			rl.mu.Unlock()
+			return nil
+		}
+		wait := target.Sub(now)
+		rl.mu.Unlock()
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+			timer.Stop()
+		case <-rl.stopChan:
+			timer.Stop()
+			return errors.New("shards identify rate limiter closed")
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
 	}
 }
 
@@ -318,6 +325,15 @@ func NewShardManager(
 	return sm
 }
 
+func (sm *ShardManager) effectiveDialOptions() *websocket.DialOptions {
+	if sm.dialOptions == nil && sm.httpClient != nil {
+		return &websocket.DialOptions{
+			HTTPClient: sm.httpClient,
+		}
+	}
+	return sm.dialOptions
+}
+
 // Start connects all configured shards to Discord Gateway.
 func (sm *ShardManager) Start(ctx context.Context, totalShards int) error {
 	if totalShards <= 0 {
@@ -346,13 +362,12 @@ func (sm *ShardManager) Start(ctx context.Context, totalShards int) error {
 
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-
-	dialOpts := sm.dialOptions
-	if dialOpts == nil && sm.httpClient != nil {
-		dialOpts = &websocket.DialOptions{
-			HTTPClient: sm.httpClient,
-		}
+	if len(sm.shards) > 0 {
+		return errors.New("shard manager already started")
 	}
+	sm.totalShards = totalShards
+
+	dialOpts := sm.effectiveDialOptions()
 
 	for _, shardID := range shardIDs {
 		shard := newShard(
@@ -361,6 +376,11 @@ func (sm *ShardManager) Start(ctx context.Context, totalShards int) error {
 			sm.compression, sm.identify, sm.gatewayURL, dialOpts,
 		)
 		if err := shard.connect(ctx); err != nil {
+			_ = shard.Shutdown()
+			for _, started := range sm.shards {
+				_ = started.Shutdown()
+			}
+			sm.shards = nil
 			return err
 		}
 		sm.shards = append(sm.shards, shard)
@@ -379,12 +399,7 @@ func (sm *ShardManager) AddShard(ctx context.Context, shardID, totalShards int) 
 		}
 	}
 
-	dialOpts := sm.dialOptions
-	if dialOpts == nil && sm.httpClient != nil {
-		dialOpts = &websocket.DialOptions{
-			HTTPClient: sm.httpClient,
-		}
-	}
+	dialOpts := sm.effectiveDialOptions()
 
 	shard := newShard(
 		shardID, totalShards, sm.token, sm.intents,
@@ -392,6 +407,7 @@ func (sm *ShardManager) AddShard(ctx context.Context, shardID, totalShards int) 
 		sm.compression, sm.identify, sm.gatewayURL, dialOpts,
 	)
 	if err := shard.connect(ctx); err != nil {
+		_ = shard.Shutdown()
 		return nil, err
 	}
 	sm.shards = append(sm.shards, shard)
@@ -414,21 +430,46 @@ func (sm *ShardManager) RemoveShard(shardID int) error {
 
 // RestartShard closes and reconnects a specific shard.
 func (sm *ShardManager) RestartShard(ctx context.Context, shardID int) error {
-	shard := sm.ShardByID(shardID)
-	if shard == nil {
-		return errors.New("shard not found")
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	for i, old := range sm.shards {
+		if old.shardID == shardID {
+			_ = old.Shutdown()
+			replacement := newShard(
+				old.shardID, old.totalShards, sm.token, sm.intents,
+				sm.logger, sm.dispatcher, sm.identifyLimiter,
+				sm.compression, sm.identify, sm.gatewayURL, sm.effectiveDialOptions(),
+			)
+			if err := replacement.connect(ctx); err != nil {
+				_ = replacement.Shutdown()
+				return err
+			}
+			sm.shards[i] = replacement
+			return nil
+		}
 	}
-	_ = shard.Shutdown()
-	return shard.connect(ctx)
+	return errors.New("shard not found")
 }
 
 // RestartAll closes and reconnects all managed shards.
 func (sm *ShardManager) RestartAll(ctx context.Context) error {
-	for _, shard := range sm.Shards() {
-		_ = shard.Shutdown()
-		if err := shard.connect(ctx); err != nil {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	dialOpts := sm.effectiveDialOptions()
+	for i, old := range sm.shards {
+		_ = old.Shutdown()
+		replacement := newShard(
+			old.shardID, old.totalShards, sm.token, sm.intents,
+			sm.logger, sm.dispatcher, sm.identifyLimiter,
+			sm.compression, sm.identify, sm.gatewayURL, dialOpts,
+		)
+		if err := replacement.connect(ctx); err != nil {
+			_ = replacement.Shutdown()
 			return err
 		}
+		sm.shards[i] = replacement
 	}
 	return nil
 }
@@ -612,7 +653,9 @@ type Shard struct {
 	latency           atomic.Int64  // heartbeat latency in milliseconds
 	lastHeartbeatSent atomic.Int64  // timestamp (unix nano) of last heartbeat sent
 	lastHeartbeatACK  atomic.Bool   // true if last heartbeat was acknowledged
+	connMu            sync.Mutex    // guards heartbeatStop across reconnects
 	heartbeatStop     chan struct{} // signal to stop heartbeat goroutine
+	connGen           atomic.Uint64 // increments on each connection attempt
 	stopChan          chan struct{} // signal to stop all shard background workers immediately
 	shutdownOnce      sync.Once     // ensures shutdown logic runs only once
 
@@ -625,19 +668,78 @@ type Shard struct {
 	gatewayURL  string
 	dialOptions *websocket.DialOptions
 
-	// zlib buffer and reader for decompression
-	zlibBuf    bytes.Buffer
-	zlibReader io.ReadCloser
-	zlibMu     sync.Mutex
+	// zlib decompression state
+	zlibBuf          bytes.Buffer
+	flateReader      io.ReadCloser
+	zlibHeaderParsed bool
+	zlibDict         []byte
+	zlibScratch      []byte
+	zlibMu           sync.Mutex
 
 	// zstd decompression state
+	zstdStream  *chunkStreamReader
 	zstdDecoder *zstd.Decoder
+	zstdScratch []byte
 	zstdMu      sync.Mutex
 
 	// command rate limiter for outbound gateway commands
 	commandLimiter ratelimit.Bucket
 	// presence rate limiter (5 updates per 20s per shard)
 	presenceLimiter ratelimit.Bucket
+}
+
+func (s *Shard) resetHeartbeatStopLocked(createNew bool) chan struct{} {
+	if s.heartbeatStop != nil {
+		select {
+		case <-s.heartbeatStop:
+		default:
+			close(s.heartbeatStop)
+		}
+	}
+	if createNew {
+		s.heartbeatStop = make(chan struct{})
+		return s.heartbeatStop
+	}
+	return nil
+}
+
+func (s *Shard) currentHeartbeatStop() chan struct{} {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	return s.heartbeatStop
+}
+
+func (s *Shard) waitRateLimitDelay(wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-s.stopChan:
+		return errors.New("shard: connection stopped")
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	}
+}
+
+func (s *Shard) resetZlibLocked() {
+	if s.flateReader != nil {
+		_ = s.flateReader.Close()
+		s.flateReader = nil
+	}
+	s.zlibBuf.Reset()
+	s.zlibHeaderParsed = false
+	s.zlibDict = s.zlibDict[:0]
+}
+
+func (s *Shard) resetZstdLocked() {
+	if s.zstdDecoder != nil {
+		s.zstdDecoder.Close()
+		s.zstdDecoder = nil
+	}
+	if s.zstdStream != nil {
+		s.zstdStream.Set(nil)
+	}
 }
 
 func (s *Shard) getSession() (sessionID, resumeURL string) {
@@ -717,12 +819,8 @@ func (s *Shard) writeCommand(op gatewayOpcode, payload []byte) error {
 			if wait <= 0 {
 				continue
 			}
-			select {
-			case <-time.After(wait):
-			case <-s.stopChan:
-				return errors.New("shard: connection stopped")
-			case <-s.ctx.Done():
-				return s.ctx.Err()
+			if err := s.waitRateLimitDelay(wait); err != nil {
+				return err
 			}
 		}
 	}
@@ -731,35 +829,28 @@ func (s *Shard) writeCommand(op gatewayOpcode, payload []byte) error {
 
 // connect establishes or resumes a WebSocket connection to Discord Gateway.
 func (s *Shard) connect(ctx context.Context) error {
-	if s.heartbeatStop != nil {
-		select {
-		case <-s.heartbeatStop:
-		default:
-			close(s.heartbeatStop)
-		}
+	if s.closed.Load() {
+		return errors.New("shard: closed")
 	}
-	s.heartbeatStop = make(chan struct{})
+
+	gen := s.connGen.Add(1)
+	s.connMu.Lock()
+	_ = s.resetHeartbeatStopLocked(true)
+	s.connMu.Unlock()
 
 	s.writeMu.Lock()
 	if s.conn != nil {
 		_ = s.conn.CloseNow()
+		s.conn = nil
 	}
-	s.conn = nil
 	s.writeMu.Unlock()
 
 	s.zlibMu.Lock()
-	if s.zlibReader != nil {
-		_ = s.zlibReader.Close()
-		s.zlibReader = nil
-	}
-	s.zlibBuf.Reset()
+	s.resetZlibLocked()
 	s.zlibMu.Unlock()
 
 	s.zstdMu.Lock()
-	if s.zstdDecoder != nil {
-		s.zstdDecoder.Close()
-		s.zstdDecoder = nil
-	}
+	s.resetZstdLocked()
 	s.zstdMu.Unlock()
 
 	connURL := s.ResumeURL()
@@ -789,15 +880,21 @@ func (s *Shard) connect(ctx context.Context) error {
 	// disable read limit to allow large ready / guild payloads (up to 64MB)
 	conn.SetReadLimit(64 * 1024 * 1024)
 
-	s.logger.Info("connected to gateway", "url", connURL)
 	s.writeMu.Lock()
+	if s.closed.Load() {
+		s.writeMu.Unlock()
+		_ = conn.CloseNow()
+		return errors.New("shard: closed during connect")
+	}
 	s.conn = conn
 	s.writeMu.Unlock()
+
+	s.logger.Info("connected to gateway", "url", connURL)
 
 	s.lastHeartbeatACK.Store(true)
 	s.latency.Store(0)
 
-	go s.readLoop(conn)
+	go s.readLoop(conn, gen)
 	return nil
 }
 
@@ -823,7 +920,7 @@ func (s *Shard) buildGatewayURL(rawURL string) string {
 }
 
 // readLoop continuously reads messages from the Gateway WebSocket.
-func (s *Shard) readLoop(conn *websocket.Conn) {
+func (s *Shard) readLoop(conn *websocket.Conn, gen uint64) {
 	defer func() {
 		s.writeMu.Lock()
 		if s.conn == conn {
@@ -834,16 +931,16 @@ func (s *Shard) readLoop(conn *websocket.Conn) {
 	}()
 
 	for {
-		if s.closed.Load() {
+		if s.closed.Load() || s.connGen.Load() != gen {
 			return
 		}
 
-		typ, msg, err := conn.Read(context.Background())
+		typ, msg, err := conn.Read(s.ctx)
 		if err != nil {
-			if s.closed.Load() {
+			if s.closed.Load() || s.connGen.Load() != gen {
 				return
 			}
-			go s.handleDisconnectError(err)
+			go s.handleDisconnectError(err, gen)
 			return
 		}
 
@@ -865,7 +962,7 @@ func (s *Shard) readLoop(conn *websocket.Conn) {
 					"error",
 					err,
 				)
-				s.reconnect(true)
+				go s.reconnect(true, gen)
 				return
 			}
 			if data == nil {
@@ -885,62 +982,163 @@ func (s *Shard) readLoop(conn *websocket.Conn) {
 			continue
 		}
 
-		s.handleGatewayPayload(payload)
+		if s.handleGatewayPayload(payload, gen) {
+			return
+		}
 	}
 }
 
-// decompressZlib buffers binary chunks and decompresses when flush suffix is reached
+// decompressZlib buffers binary chunks and decompresses across persistent Z_SYNC_FLUSH messages
 func (s *Shard) decompressZlib(chunk []byte) ([]byte, error) {
 	s.zlibMu.Lock()
 	defer s.zlibMu.Unlock()
 
 	s.zlibBuf.Write(chunk)
 
-	// in discord zlib-stream, each full packet ends with flush suffix
-	if len(chunk) < 4 || string(chunk[len(chunk)-4:]) != zlibFlushSuffix {
+	// check accumulated buffer so flush suffix split across frames still matches
+	bufBytes := s.zlibBuf.Bytes()
+	if len(bufBytes) < 4 || string(bufBytes[len(bufBytes)-4:]) != zlibFlushSuffix {
 		return nil, nil
 	}
 
-	var err error
-	if s.zlibReader == nil {
-		s.zlibReader, err = zlib.NewReader(&s.zlibBuf)
-		if err != nil {
-			s.zlibBuf.Reset()
-			return nil, err
+	if !s.zlibHeaderParsed {
+		if len(bufBytes) < 2 {
+			s.resetZlibLocked()
+			return nil, errors.New("zlib stream: truncated header")
 		}
+		cmf, flg := bufBytes[0], bufBytes[1]
+		if cmf&0x0F != 8 || (uint16(cmf)<<8|uint16(flg))%31 != 0 {
+			s.resetZlibLocked()
+			return nil, errors.New("zlib stream: invalid header")
+		}
+		hdrLen := 2
+		if flg&0x20 != 0 {
+			hdrLen = 6
+		}
+		if len(bufBytes) < hdrLen {
+			s.resetZlibLocked()
+			return nil, errors.New("zlib stream: truncated dict header")
+		}
+		_ = s.zlibBuf.Next(hdrLen)
+		s.zlibHeaderParsed = true
 	}
 
-	var out bytes.Buffer
-	_, err = io.Copy(&out, s.zlibReader)
-	s.zlibBuf.Reset()
-
-	if err != nil {
-		_ = s.zlibReader.Close()
-		s.zlibReader = nil
+	if s.flateReader == nil {
+		s.flateReader = flate.NewReader(&s.zlibBuf)
+	} else if err := s.flateReader.(flate.Resetter).Reset(&s.zlibBuf, s.zlibDict); err != nil {
+		s.resetZlibLocked()
 		return nil, err
 	}
 
-	return out.Bytes(), nil
+	if len(s.zlibScratch) < 32*1024 {
+		s.zlibScratch = make([]byte, 32*1024)
+	}
+	var out bytes.Buffer
+	for {
+		n, err := s.flateReader.Read(s.zlibScratch)
+		if n > 0 {
+			out.Write(s.zlibScratch[:n])
+		}
+		if err == nil {
+			continue
+		}
+		// io.EOF marks a finalized deflate stream; ErrUnexpectedEOF with empty input marks Z_SYNC_FLUSH boundary
+		if err == io.EOF || (err == io.ErrUnexpectedEOF && s.zlibBuf.Len() == 0) {
+			break
+		}
+		s.resetZlibLocked()
+		return nil, err
+	}
+
+	s.zlibBuf.Reset()
+	decompressed := out.Bytes()
+	const maxWindow = 32 * 1024
+	if len(decompressed) >= maxWindow {
+		s.zlibDict = append(s.zlibDict[:0], decompressed[len(decompressed)-maxWindow:]...)
+	} else {
+		keep := min(len(s.zlibDict), maxWindow-len(decompressed))
+		start := len(s.zlibDict) - keep
+		copy(s.zlibDict, s.zlibDict[start:])
+		s.zlibDict = append(s.zlibDict[:keep], decompressed...)
+	}
+
+	return decompressed, nil
 }
 
-// decompressZstd decompresses a zstd-stream chunk
+// chunkStreamReader feeds per-frame zstd chunks to a persistent sync zstd decoder without advertising Bytes()
+type chunkStreamReader struct {
+	buf []byte
+	off int
+}
+
+func (r *chunkStreamReader) Set(chunk []byte) {
+	r.buf = chunk
+	r.off = 0
+}
+
+func (r *chunkStreamReader) Remaining() int {
+	return len(r.buf) - r.off
+}
+
+func (r *chunkStreamReader) Read(p []byte) (int, error) {
+	if r.off >= len(r.buf) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.buf[r.off:])
+	r.off += n
+	return n, nil
+}
+
+// decompressZstd decompresses a zstd-stream chunk across the persistent connection stream
 func (s *Shard) decompressZstd(chunk []byte) ([]byte, error) {
+	if len(chunk) == 0 {
+		return nil, nil
+	}
+
 	s.zstdMu.Lock()
 	defer s.zstdMu.Unlock()
 
+	if s.zstdStream == nil {
+		s.zstdStream = &chunkStreamReader{}
+	}
+	s.zstdStream.Set(chunk)
+
 	if s.zstdDecoder == nil {
-		dec, err := zstd.NewReader(nil, zstd.WithDecoderLowmem(true))
+		dec, err := zstd.NewReader(
+			s.zstdStream,
+			zstd.WithDecoderLowmem(true),
+			zstd.WithDecoderConcurrency(1),
+		)
 		if err != nil {
 			return nil, err
 		}
 		s.zstdDecoder = dec
 	}
 
-	if err := s.zstdDecoder.Reset(bytes.NewReader(chunk)); err != nil {
-		return nil, err
+	// 256 KiB exceeds the 128 KiB zstd max block size so each block finishes in one Read
+	if cap(s.zstdScratch) < 256*1024 {
+		s.zstdScratch = make([]byte, 256*1024)
 	}
 
-	return io.ReadAll(s.zstdDecoder)
+	var out bytes.Buffer
+	for s.zstdStream.Remaining() > 0 {
+		n, err := s.zstdDecoder.Read(s.zstdScratch)
+		if n > 0 {
+			out.Write(s.zstdScratch[:n])
+		}
+		if err != nil {
+			if err == io.EOF && s.zstdStream.Remaining() == 0 {
+				s.zstdDecoder.Close()
+				s.zstdDecoder = nil
+				break
+			}
+			s.zstdDecoder.Close()
+			s.zstdDecoder = nil
+			return nil, err
+		}
+	}
+
+	return out.Bytes(), nil
 }
 
 // isFatalCloseCode returns true if the close code is unrecoverable without configuration change.
@@ -969,7 +1167,11 @@ func isReidentifyCloseCode(code int) bool {
 	}
 }
 
-func (s *Shard) handleDisconnectError(err error) {
+func (s *Shard) handleDisconnectError(err error, gen uint64) {
+	if s.connGen.Load() != gen {
+		return
+	}
+
 	code := int(websocket.CloseStatus(err))
 	var closeErr websocket.CloseError
 	reason := ""
@@ -995,23 +1197,21 @@ func (s *Shard) handleDisconnectError(err error) {
 			"code",
 			code,
 		)
-		s.reconnect(false)
+		s.reconnect(false, gen)
 		return
 	}
 
 	// reconnect and attempt resume
-	s.reconnect(true)
+	s.reconnect(true, gen)
 }
 
-func (s *Shard) handleGatewayPayload(payload gatewayPayload) {
-	if payload.S > 0 {
-		s.seq.Store(payload.S)
-	}
-
-	s.dispatcher.Dispatch(ShardID(s.shardID), payload.T, payload.D)
-
+func (s *Shard) handleGatewayPayload(payload gatewayPayload, gen uint64) (stopRead bool) {
 	switch payload.Op {
 	case gatewayOpcodeDispatch:
+		if payload.S > 0 {
+			s.seq.Store(payload.S)
+		}
+
 		switch payload.T {
 		case string(GatewayEventReady):
 			var ready struct {
@@ -1025,9 +1225,16 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload) {
 			s.logger.Info("RESUMED received, session replayed with 0 lost events")
 		}
 
+		// dispatch after updating session state so handlers observe current session metadata
+		s.dispatcher.Dispatch(ShardID(s.shardID), payload.T, payload.D)
+
 	case gatewayOpcodeReconnect:
 		s.logger.Info("RECONNECT opcode 7 received, reconnecting immediately to resume")
-		go s.reconnect(true)
+		s.connMu.Lock()
+		_ = s.resetHeartbeatStopLocked(false)
+		s.connMu.Unlock()
+		go s.reconnect(true, gen)
+		return true
 
 	case gatewayOpcodeInvalidSession:
 		var resumable bool
@@ -1040,11 +1247,25 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload) {
 			s.seq.Store(0)
 		}
 
-		// wait jitter then reconnect to resume or identify
+		// stop heartbeating now so the heartbeat ticker cannot fire a premature reconnect during jitter
+		s.connMu.Lock()
+		_ = s.resetHeartbeatStopLocked(false)
+		s.connMu.Unlock()
+
+		// wait jitter then reconnect without racing readLoop disconnect recovery
 		go func() {
-			time.Sleep(jitter)
-			s.reconnect(resumable)
+			timer := time.NewTimer(jitter)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+				if s.connGen.Load() == gen {
+					s.reconnect(resumable, gen)
+				}
+			case <-s.stopChan:
+			case <-s.ctx.Done():
+			}
 		}()
+		return true
 
 	case gatewayOpcodeHello:
 		var hello struct {
@@ -1052,8 +1273,12 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload) {
 		}
 		_ = json.Unmarshal(payload.D, &hello)
 		interval := time.Duration(hello.HeartbeatInterval) * time.Millisecond
+		if interval <= 0 {
+			interval = 41250 * time.Millisecond
+		}
 		s.logger.Debug("HELLO received", "heartbeat_interval", interval.String())
-		go s.startHeartbeat(interval)
+		hbStop := s.currentHeartbeatStop()
+		go s.startHeartbeat(interval, gen, hbStop)
 
 		// send handshake asynchronously so rate limit wait does not block read loop
 		go func() {
@@ -1062,13 +1287,13 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload) {
 				s.logger.Info("resuming previous session")
 				if err := s.sendResume(); err != nil {
 					s.logger.Error("failed to send resume handshake", "error", err)
-					go s.reconnect(false)
+					s.reconnect(true, gen)
 				}
 			} else {
 				s.logger.Debug("identifying new session")
 				if err := s.sendIdentify(); err != nil {
 					s.logger.Error("failed to send identify handshake", "error", err)
-					go s.reconnect(false)
+					s.reconnect(false, gen)
 				}
 			}
 		}()
@@ -1083,9 +1308,15 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload) {
 		}
 
 	case gatewayOpcodeHeartbeat:
-		// discord requested immediate heartbeat
-		_ = s.sendHeartbeat()
+		// respond asynchronously so write backpressure does not stall readLoop
+		go func() {
+			if err := s.sendHeartbeat(); err != nil {
+				s.logger.Error("immediate heartbeat send failed", "error", err)
+				s.reconnect(true, gen)
+			}
+		}()
 	}
+	return false
 }
 
 // sendIdentify sends an Identify payload to Discord Gateway.
@@ -1146,30 +1377,38 @@ func (s *Shard) sendHeartbeat() error {
 }
 
 // startHeartbeat begins sending heartbeats at the given interval.
-func (s *Shard) startHeartbeat(interval time.Duration) {
+func (s *Shard) startHeartbeat(interval time.Duration, gen uint64, stopCh chan struct{}) {
 	jitter := time.Duration(rand.Float64() * float64(interval))
+	timer := time.NewTimer(jitter)
 	select {
-	case <-time.After(jitter):
-	case <-s.heartbeatStop:
+	case <-timer.C:
+	case <-stopCh:
+		timer.Stop()
+		return
+	case <-s.stopChan:
+		timer.Stop()
 		return
 	}
 
-	if err := s.sendHeartbeat(); err != nil {
-		s.logger.Error("first heartbeat send failed", "error", err)
-		return
-	}
 	s.lastHeartbeatACK.Store(false)
 	s.lastHeartbeatSent.Store(time.Now().UnixNano())
+	if err := s.sendHeartbeat(); err != nil {
+		s.logger.Error("first heartbeat send failed, reconnecting", "error", err)
+		go s.reconnect(true, gen)
+		return
+	}
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-s.heartbeatStop:
+		case <-stopCh:
+			return
+		case <-s.stopChan:
 			return
 		case <-ticker.C:
-			if s.closed.Load() {
+			if s.closed.Load() || s.connGen.Load() != gen {
 				return
 			}
 
@@ -1177,7 +1416,7 @@ func (s *Shard) startHeartbeat(interval time.Duration) {
 				s.logger.Warn(
 					"heartbeat ACK not received before next interval (zombie connection), reconnecting to resume",
 				)
-				go s.reconnect(true)
+				go s.reconnect(true, gen)
 				return
 			}
 
@@ -1186,7 +1425,7 @@ func (s *Shard) startHeartbeat(interval time.Duration) {
 
 			if err := s.sendHeartbeat(); err != nil {
 				s.logger.Error("heartbeat send failed, reconnecting", "error", err)
-				go s.reconnect(true)
+				go s.reconnect(true, gen)
 				return
 			}
 		}
@@ -1194,8 +1433,8 @@ func (s *Shard) startHeartbeat(interval time.Duration) {
 }
 
 // reconnect closes the current connection and attempts to reconnect with fast retry & exponential backoff.
-func (s *Shard) reconnect(canResume bool) {
-	if s.closed.Load() {
+func (s *Shard) reconnect(canResume bool, expectedGen uint64) {
+	if s.closed.Load() || s.connGen.Load() != expectedGen {
 		return
 	}
 	if !s.reconnecting.CompareAndSwap(false, true) {
@@ -1203,18 +1442,18 @@ func (s *Shard) reconnect(canResume bool) {
 	}
 	defer s.reconnecting.Store(false)
 
+	if s.closed.Load() || s.connGen.Load() != expectedGen {
+		return
+	}
+
 	if !canResume {
 		s.clearSession()
 		s.seq.Store(0)
 	}
 
-	if s.heartbeatStop != nil {
-		select {
-		case <-s.heartbeatStop:
-		default:
-			close(s.heartbeatStop)
-		}
-	}
+	s.connMu.Lock()
+	_ = s.resetHeartbeatStopLocked(false)
+	s.connMu.Unlock()
 
 	s.writeMu.Lock()
 	if s.conn != nil {
@@ -1226,25 +1465,39 @@ func (s *Shard) reconnect(canResume bool) {
 	// fast initial reconnect attempt (almost zero delay)
 	backoff := 250 * time.Millisecond
 	maxBackoff := 60 * time.Second
+	resumeDialFailures := 0
 
 	for {
 		if s.closed.Load() {
 			return
 		}
-		s.logger.Info("attempting to reconnect and resume", "backoff", backoff.String())
+		s.logger.Info("attempting to reconnect", "backoff", backoff.String())
+		timer := time.NewTimer(backoff)
 		select {
-		case <-time.After(backoff):
+		case <-timer.C:
 		case <-s.stopChan:
+			timer.Stop()
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		hadResumeURL := s.ResumeURL() != ""
+		ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 		err := s.connect(ctx)
 		cancel()
 
 		if err == nil {
 			s.logger.Info("reconnected to gateway successfully")
 			return
+		}
+
+		if hadResumeURL {
+			resumeDialFailures++
+			// fall back to base gateway url if the resume endpoint stays unreachable
+			if resumeDialFailures >= 2 {
+				s.logger.Warn("resume gateway url unreachable, clearing session for base gateway fallback")
+				s.clearSession()
+				s.seq.Store(0)
+			}
 		}
 
 		s.logger.Error("reconnect attempt failed", "error", err)
@@ -1263,12 +1516,8 @@ func (s *Shard) UpdatePresence(presence GatewayPresenceUpdate) error {
 			if wait <= 0 {
 				continue
 			}
-			select {
-			case <-time.After(wait):
-			case <-s.stopChan:
-				return errors.New("shard: connection stopped")
-			case <-s.ctx.Done():
-				return s.ctx.Err()
+			if err := s.waitRateLimitDelay(wait); err != nil {
+				return err
 			}
 		}
 	}
@@ -1419,27 +1668,27 @@ func (s *Shard) Shutdown() error {
 		if s.stopChan != nil {
 			close(s.stopChan)
 		}
-		if s.heartbeatStop != nil {
-			select {
-			case <-s.heartbeatStop:
-			default:
-				close(s.heartbeatStop)
-			}
-		}
+		s.connMu.Lock()
+		_ = s.resetHeartbeatStopLocked(false)
+		s.connMu.Unlock()
+
+		s.zlibMu.Lock()
+		s.resetZlibLocked()
+		s.zlibMu.Unlock()
+
 		s.zstdMu.Lock()
-		if s.zstdDecoder != nil {
-			s.zstdDecoder.Close()
-			s.zstdDecoder = nil
-		}
+		s.resetZstdLocked()
 		s.zstdMu.Unlock()
+
 		s.writeMu.Lock()
-		defer s.writeMu.Unlock()
-		if s.conn != nil {
+		conn := s.conn
+		s.conn = nil
+		if conn != nil {
 			s.logger.Info("shutting down shard connection")
-			_ = s.conn.Close(websocket.StatusNormalClosure, "shutting down")
-			_ = s.conn.CloseNow()
-			s.conn = nil
+			_ = conn.Close(websocket.StatusNormalClosure, "shutting down")
+			_ = conn.CloseNow()
 		}
+		s.writeMu.Unlock()
 	})
 	return nil
 }
