@@ -36,7 +36,12 @@ func BenchmarkShardQueue_EnqueuePop(b *testing.B) {
 }
 
 func BenchmarkDispatcher_DispatchSequential(b *testing.B) {
-	d := newDispatcher(context.Background(), nil, slog.New(slog.DiscardHandler), HandlersExecutionSequential)
+	d := newDispatcher(
+		context.Background(),
+		nil,
+		slog.New(slog.DiscardHandler),
+		HandlersExecutionSequential,
+	)
 	defer d.Shutdown(5 * time.Second)
 
 	var handled atomic.Int64

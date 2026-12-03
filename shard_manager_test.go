@@ -385,10 +385,19 @@ func TestShard_ZstdStreamMultiMessageAndMultiBlock(t *testing.T) {
 	enc, err := zstd.NewWriter(&wire)
 	require.NoError(t, err)
 
-	msg1 := `{"op":0,"s":1,"t":"READY","d":{"session_id":"z1","payload":"` + strings.Repeat("alpha_beta_gamma_", 40) + `"}}`
-	msg2 := `{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"content":"` + strings.Repeat("alpha_beta_gamma_", 40) + `_delta"}}`
+	msg1 := `{"op":0,"s":1,"t":"READY","d":{"session_id":"z1","payload":"` + strings.Repeat(
+		"alpha_beta_gamma_",
+		40,
+	) + `"}}`
+	msg2 := `{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"content":"` + strings.Repeat(
+		"alpha_beta_gamma_",
+		40,
+	) + `_delta"}}`
 	// exceed 128 KiB zstd block limit so one websocket frame contains multiple blocks
-	largeMsg := `{"op":0,"s":3,"t":"GUILD_MEMBERS_CHUNK","d":{"data":"` + strings.Repeat("0123456789abcdef", 12000) + `"}}`
+	largeMsg := `{"op":0,"s":3,"t":"GUILD_MEMBERS_CHUNK","d":{"data":"` + strings.Repeat(
+		"0123456789abcdef",
+		12000,
+	) + `"}}`
 
 	for _, want := range []string{msg1, msg2, largeMsg} {
 		wire.Reset()
@@ -420,7 +429,11 @@ func TestShard_HandshakeReconnectResumeAndZombieRecovery(t *testing.T) {
 		defer cancel()
 
 		// send HELLO with short heartbeat interval to verify zombie timeout recovery
-		if err := conn.Write(ctx, websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":60}}`)); err != nil {
+		if err := conn.Write(
+			ctx,
+			websocket.MessageText,
+			[]byte(`{"op":10,"d":{"heartbeat_interval":60}}`),
+		); err != nil {
 			return
 		}
 
@@ -468,7 +481,11 @@ func TestShard_HandshakeReconnectResumeAndZombieRecovery(t *testing.T) {
 			if opPayload.D.Seq != int64(n) {
 				return
 			}
-			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"op":0,"s":2,"t":"RESUMED","d":{}}`))
+			_ = conn.Write(
+				ctx,
+				websocket.MessageText,
+				[]byte(`{"op":0,"s":2,"t":"RESUMED","d":{}}`),
+			)
 			if n == 1 {
 				// omit HeartbeatACK so zombie detection fires and reconnects
 				<-ctx.Done()
@@ -508,10 +525,17 @@ func TestShard_HandshakeReconnectResumeAndZombieRecovery(t *testing.T) {
 	defer limiter.Close()
 
 	shardRef = newShard(
-		0, 1, "test_token", GatewayIntentGuilds,
-		logger, d, limiter,
-		GatewayCompressionNone, IdentifyProperties{OS: "linux", Browser: "wumpkit", Device: "wumpkit"},
-		wsURL, nil,
+		0,
+		1,
+		"test_token",
+		GatewayIntentGuilds,
+		logger,
+		d,
+		limiter,
+		GatewayCompressionNone,
+		IdentifyProperties{OS: "linux", Browser: "wumpkit", Device: "wumpkit"},
+		wsURL,
+		nil,
 	)
 	defer func() { _ = shardRef.Shutdown() }()
 
@@ -524,7 +548,11 @@ func TestShard_HandshakeReconnectResumeAndZombieRecovery(t *testing.T) {
 	}
 
 	assert.True(t, gotIdentify.Load())
-	assert.True(t, readyHandlerObservedSession.Load(), "session metadata must be updated before dispatching READY")
+	assert.True(
+		t,
+		readyHandlerObservedSession.Load(),
+		"session metadata must be updated before dispatching READY",
+	)
 
 	for i := range 2 {
 		select {
@@ -545,7 +573,11 @@ func TestShardManager_RestartShardAndPartialStartCleanup(t *testing.T) {
 		}
 		defer conn.CloseNow()
 		connections.Add(1)
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":60000}}`))
+		_ = conn.Write(
+			r.Context(),
+			websocket.MessageText,
+			[]byte(`{"op":10,"d":{"heartbeat_interval":60000}}`),
+		)
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
@@ -565,7 +597,11 @@ func TestShardManager_RestartShardAndPartialStartCleanup(t *testing.T) {
 	defer sm.Shutdown()
 
 	require.NoError(t, sm.Start(context.Background(), 2))
-	assert.Error(t, sm.Start(context.Background(), 2), "starting an already-started ShardManager must error")
+	assert.Error(
+		t,
+		sm.Start(context.Background(), 2),
+		"starting an already-started ShardManager must error",
+	)
 	assert.Equal(t, 2, sm.ShardCount())
 	assert.Equal(t, 2, sm.TotalShards())
 
@@ -611,7 +647,11 @@ func TestShard_InvalidSessionImmediateHeartbeatAndFatalClose(t *testing.T) {
 		defer cancel()
 
 		n := attempt.Add(1)
-		if err := conn.Write(ctx, websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":60000}}`)); err != nil {
+		if err := conn.Write(
+			ctx,
+			websocket.MessageText,
+			[]byte(`{"op":10,"d":{"heartbeat_interval":60000}}`),
+		); err != nil {
 			return
 		}
 
@@ -643,7 +683,11 @@ func TestShard_InvalidSessionImmediateHeartbeatAndFatalClose(t *testing.T) {
 			}
 
 			// send READY then non-resumable InvalidSession (Op 9 false)
-			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"op":0,"s":7,"t":"READY","d":{"session_id":"old-sess"}}`))
+			_ = conn.Write(
+				ctx,
+				websocket.MessageText,
+				[]byte(`{"op":0,"s":7,"t":"READY","d":{"session_id":"old-sess"}}`),
+			)
 			time.Sleep(15 * time.Millisecond)
 			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"op":9,"d":false}`))
 			return
@@ -667,7 +711,19 @@ func TestShard_InvalidSessionImmediateHeartbeatAndFatalClose(t *testing.T) {
 	limiter := NewDefaultShardsRateLimiter(1, time.Millisecond)
 	defer limiter.Close()
 
-	s := newShard(0, 1, "t", GatewayIntentGuilds, logger, d, limiter, GatewayCompressionNone, IdentifyProperties{}, wsURL, nil)
+	s := newShard(
+		0,
+		1,
+		"t",
+		GatewayIntentGuilds,
+		logger,
+		d,
+		limiter,
+		GatewayCompressionNone,
+		IdentifyProperties{},
+		wsURL,
+		nil,
+	)
 	defer func() { _ = s.Shutdown() }()
 	require.NoError(t, s.connect(context.Background()))
 
@@ -689,67 +745,69 @@ func TestShard_LiveCompressedStreamReadLoop(t *testing.T) {
 		GatewayCompressionZstdStream,
 	} {
 		t.Run(string(compression), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				conn, err := websocket.Accept(w, r, nil)
-				if err != nil {
-					return
-				}
-				defer conn.CloseNow()
-
-				ctx := r.Context()
-				sendCompressed := func(writePayload func(ioTarget *bytes.Buffer) error) error {
-					var buf bytes.Buffer
-					if err := writePayload(&buf); err != nil {
-						return err
+			srv := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					conn, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						return
 					}
-					return conn.Write(ctx, websocket.MessageBinary, buf.Bytes())
-				}
+					defer conn.CloseNow()
 
-				hello := `{"op":10,"d":{"heartbeat_interval":60000}}`
-				ready := `{"op":0,"s":1,"t":"READY","d":{"session_id":"comp-s1"}}`
-				msgCreate := `{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":"90","channel_id":"80","content":"compressed-ok"}}`
+					ctx := r.Context()
+					sendCompressed := func(writePayload func(ioTarget *bytes.Buffer) error) error {
+						var buf bytes.Buffer
+						if err := writePayload(&buf); err != nil {
+							return err
+						}
+						return conn.Write(ctx, websocket.MessageBinary, buf.Bytes())
+					}
 
-				if compression == GatewayCompressionZlibStream {
-					var wire bytes.Buffer
-					zw := zlib.NewWriter(&wire)
-					for _, raw := range []string{hello, ready, msgCreate} {
-						err := sendCompressed(func(b *bytes.Buffer) error {
-							wire.Reset()
-							if _, err := zw.Write([]byte(raw)); err != nil {
-								return err
+					hello := `{"op":10,"d":{"heartbeat_interval":60000}}`
+					ready := `{"op":0,"s":1,"t":"READY","d":{"session_id":"comp-s1"}}`
+					msgCreate := `{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":"90","channel_id":"80","content":"compressed-ok"}}`
+
+					if compression == GatewayCompressionZlibStream {
+						var wire bytes.Buffer
+						zw := zlib.NewWriter(&wire)
+						for _, raw := range []string{hello, ready, msgCreate} {
+							err := sendCompressed(func(b *bytes.Buffer) error {
+								wire.Reset()
+								if _, err := zw.Write([]byte(raw)); err != nil {
+									return err
+								}
+								if err := zw.Flush(); err != nil {
+									return err
+								}
+								b.Write(wire.Bytes())
+								return nil
+							})
+							if err != nil {
+								return
 							}
-							if err := zw.Flush(); err != nil {
-								return err
+						}
+					} else {
+						var wire bytes.Buffer
+						enc, _ := zstd.NewWriter(&wire)
+						for _, raw := range []string{hello, ready, msgCreate} {
+							err := sendCompressed(func(b *bytes.Buffer) error {
+								wire.Reset()
+								if _, err := enc.Write([]byte(raw)); err != nil {
+									return err
+								}
+								if err := enc.Flush(); err != nil {
+									return err
+								}
+								b.Write(wire.Bytes())
+								return nil
+							})
+							if err != nil {
+								return
 							}
-							b.Write(wire.Bytes())
-							return nil
-						})
-						if err != nil {
-							return
 						}
 					}
-				} else {
-					var wire bytes.Buffer
-					enc, _ := zstd.NewWriter(&wire)
-					for _, raw := range []string{hello, ready, msgCreate} {
-						err := sendCompressed(func(b *bytes.Buffer) error {
-							wire.Reset()
-							if _, err := enc.Write([]byte(raw)); err != nil {
-								return err
-							}
-							if err := enc.Flush(); err != nil {
-								return err
-							}
-							b.Write(wire.Bytes())
-							return nil
-						})
-						if err != nil {
-							return
-						}
-					}
-				}
-				<-ctx.Done()
-			}))
+					<-ctx.Done()
+				}),
+			)
 			defer srv.Close()
 
 			wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
@@ -765,7 +823,19 @@ func TestShard_LiveCompressedStreamReadLoop(t *testing.T) {
 				}
 			})
 
-			s := newShard(0, 1, "t", GatewayIntentGuilds, logger, d, nil, compression, IdentifyProperties{}, wsURL, nil)
+			s := newShard(
+				0,
+				1,
+				"t",
+				GatewayIntentGuilds,
+				logger,
+				d,
+				nil,
+				compression,
+				IdentifyProperties{},
+				wsURL,
+				nil,
+			)
 			defer func() { _ = s.Shutdown() }()
 			require.NoError(t, s.connect(context.Background()))
 
@@ -789,7 +859,11 @@ func TestShard_ResumeURLFallbackAndManagerOperations(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":60000}}`))
+		_ = conn.Write(
+			r.Context(),
+			websocket.MessageText,
+			[]byte(`{"op":10,"d":{"heartbeat_interval":60000}}`),
+		)
 		for {
 			_, raw, err := conn.Read(r.Context())
 			if err != nil {
@@ -815,7 +889,19 @@ func TestShard_ResumeURLFallbackAndManagerOperations(t *testing.T) {
 	defer d.Shutdown(time.Second)
 
 	// test fallback when stored resumeURL is unreachable
-	s := newShard(0, 1, "t", GatewayIntentGuilds, logger, d, nil, GatewayCompressionNone, IdentifyProperties{}, wsURL, nil)
+	s := newShard(
+		0,
+		1,
+		"t",
+		GatewayIntentGuilds,
+		logger,
+		d,
+		nil,
+		GatewayCompressionNone,
+		IdentifyProperties{},
+		wsURL,
+		nil,
+	)
 	s.setSession("dead-sess", "ws://127.0.0.1:1")
 	s.seq.Store(42)
 	s.reconnect(true, s.connGen.Load())
@@ -825,13 +911,24 @@ func TestShard_ResumeURLFallbackAndManagerOperations(t *testing.T) {
 	_ = s.Shutdown()
 
 	// test AddShard, RemoveShard, UpdatePresence
-	sm := NewShardManager("t", logger, d, WithShardManagerGatewayURL(wsURL), WithShardManagerCompression(GatewayCompressionNone))
+	sm := NewShardManager(
+		"t",
+		logger,
+		d,
+		WithShardManagerGatewayURL(wsURL),
+		WithShardManagerCompression(GatewayCompressionNone),
+	)
 	defer sm.Shutdown()
 	added, err := sm.AddShard(context.Background(), 3, 4)
 	require.NoError(t, err)
 	assert.Equal(t, 1, sm.ShardCount())
 	require.NoError(t, added.UpdatePresence(GatewayPresenceUpdate{Status: UserStatusOnline}))
-	assert.Eventually(t, func() bool { return presenceCount.Load() >= 1 }, 2*time.Second, 10*time.Millisecond)
+	assert.Eventually(
+		t,
+		func() bool { return presenceCount.Load() >= 1 },
+		2*time.Second,
+		10*time.Millisecond,
+	)
 	require.NoError(t, sm.RemoveShard(3))
 	assert.Equal(t, 0, sm.ShardCount())
 }

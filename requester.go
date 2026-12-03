@@ -540,7 +540,11 @@ func (r *requester) DoMultipartRequest(
 		h := make(textproto.MIMEHeader)
 		h.Set(
 			"Content-Disposition",
-			fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, filenameQuoteEscaper.Replace(file.Name)),
+			fmt.Sprintf(
+				`form-data; name="%s"; filename="%s"`,
+				fieldName,
+				filenameQuoteEscaper.Replace(file.Name),
+			),
 		)
 		contentType := file.ContentType
 		if contentType == "" {

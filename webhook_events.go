@@ -254,7 +254,10 @@ func (c *Client) WebhookEventsHandler() http.Handler {
 		// verify signature using immutable key copy to avoid concurrent writes across requests
 		pubKey := c.publicKeyBytes
 		if len(pubKey) != ed25519.PublicKeySize && c.publicKey != "" {
-			if b, err := hex.DecodeString(c.publicKey); err == nil && len(b) == ed25519.PublicKeySize {
+			if b, err := hex.DecodeString(
+				c.publicKey,
+			); err == nil &&
+				len(b) == ed25519.PublicKeySize {
 				pubKey = ed25519.PublicKey(b)
 			}
 		}

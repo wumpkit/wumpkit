@@ -170,7 +170,11 @@ func TestDispatcher_BurstFIFOPanicAndConcurrentDrain(t *testing.T) {
 		slowFinished.Store(true)
 	})
 
-	dConc.Dispatch(0, string(GatewayEventMessageCreate), []byte(`{"id":"10","channel_id":"1","content":"hi"}`))
+	dConc.Dispatch(
+		0,
+		string(GatewayEventMessageCreate),
+		[]byte(`{"id":"10","channel_id":"1","content":"hi"}`),
+	)
 	time.Sleep(10 * time.Millisecond)
 	dConc.Shutdown(time.Second)
 	assert.True(t, slowFinished.Load(), "Shutdown must wait for concurrent handlers to drain")
@@ -188,7 +192,11 @@ func TestDispatcher_BurstFIFOPanicAndConcurrentDrain(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := range 50 {
-			dRace.Dispatch(ShardID(i%2), string(GatewayEventMessageCreate), []byte(`{"id":"1","channel_id":"1"}`))
+			dRace.Dispatch(
+				ShardID(i%2),
+				string(GatewayEventMessageCreate),
+				[]byte(`{"id":"1","channel_id":"1"}`),
+			)
 		}
 	}()
 	wg.Wait()

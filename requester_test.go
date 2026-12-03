@@ -187,7 +187,10 @@ func TestRequester_Retry429And5xxExhaustion(t *testing.T) {
 	cfg.MaxRetries = 2
 	req := newRequester("token", cfg, slog.New(slog.DiscardHandler))
 
-	body, err := req.DoRequest(context.Background(), Request{Method: http.MethodGet, URL: "/users/@me"})
+	body, err := req.DoRequest(
+		context.Background(),
+		Request{Method: http.MethodGet, URL: "/users/@me"},
+	)
 	require.NoError(t, err)
 	_ = body.Close()
 	assert.Equal(t, int32(2), attempts429.Load())
@@ -202,7 +205,10 @@ func TestRequester_Retry429And5xxExhaustion(t *testing.T) {
 	cfg500.BaseURL = ts500.URL
 	cfg500.MaxRetries = 1
 	req500 := newRequester("token", cfg500, slog.New(slog.DiscardHandler))
-	_, err = req500.DoRequest(context.Background(), Request{Method: http.MethodGet, URL: "/users/@me"})
+	_, err = req500.DoRequest(
+		context.Background(),
+		Request{Method: http.MethodGet, URL: "/users/@me"},
+	)
 	require.ErrorIs(t, err, ErrMaxRetriesExceeded)
 	var restErr *DiscordRestError
 	require.ErrorAs(t, err, &restErr)

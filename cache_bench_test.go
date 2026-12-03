@@ -49,7 +49,11 @@ func BenchmarkChannel_PermissionsFor(b *testing.B) {
 			GuildID:       1000,
 			PermissionOverwrites: []PermissionOverwrite{
 				{ID: 1000, Type: PermissionOverwriteTypeRole, Deny: PermissionSendMessages},
-				{ID: 2001, Type: PermissionOverwriteTypeRole, Allow: PermissionSendMessages | PermissionEmbedLinks},
+				{
+					ID:    2001,
+					Type:  PermissionOverwriteTypeRole,
+					Allow: PermissionSendMessages | PermissionEmbedLinks,
+				},
 				{ID: 55, Type: PermissionOverwriteTypeMember, Deny: PermissionEmbedLinks},
 			},
 		},

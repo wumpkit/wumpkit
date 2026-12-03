@@ -8,7 +8,6 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"github.com/wumpkit/wumpkit"
 	wumpkitredis "github.com/wumpkit/wumpkit/extra/redis"
 )

@@ -571,7 +571,12 @@ func (g *Guild) SplashURLWith(format ImageFormat, size ImageSize) string {
 //	url := guild.DiscoverySplashURL()
 func (g *Guild) DiscoverySplashURL() string {
 	if g.DiscoverySplash != "" {
-		return GuildDiscoverySplashURL(g.ID, g.DiscoverySplash, ImageFormatDefault, ImageSizeDefault)
+		return GuildDiscoverySplashURL(
+			g.ID,
+			g.DiscoverySplash,
+			ImageFormatDefault,
+			ImageSizeDefault,
+		)
 	}
 	return ""
 }

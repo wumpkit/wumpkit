@@ -1136,7 +1136,9 @@ func (r *requester) BulkBanMembers(
 	opts BulkBanMembersOptions,
 ) (BulkBanResponse, error) {
 	if len(opts.UserIDs) > 200 {
-		return BulkBanResponse{}, errors.New("BulkBanMembers: UserIDs exceeds Discord limit of 200 users")
+		return BulkBanResponse{}, errors.New(
+			"BulkBanMembers: UserIDs exceeds Discord limit of 200 users",
+		)
 	}
 	reqBody, err := json.Marshal(opts)
 	if err != nil {

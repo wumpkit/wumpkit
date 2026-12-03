@@ -68,8 +68,32 @@ func TestClient_ClusterShardRouting(t *testing.T) {
 
 	sm := client.shardManager
 	sm.totalShards = 4
-	s1 := newShard(1, 4, "t", 0, logger, client.dispatcher, nil, GatewayCompressionNone, IdentifyProperties{}, wsURL+"?sid=1", nil)
-	s2 := newShard(2, 4, "t", 0, logger, client.dispatcher, nil, GatewayCompressionNone, IdentifyProperties{}, wsURL+"?sid=2", nil)
+	s1 := newShard(
+		1,
+		4,
+		"t",
+		0,
+		logger,
+		client.dispatcher,
+		nil,
+		GatewayCompressionNone,
+		IdentifyProperties{},
+		wsURL+"?sid=1",
+		nil,
+	)
+	s2 := newShard(
+		2,
+		4,
+		"t",
+		0,
+		logger,
+		client.dispatcher,
+		nil,
+		GatewayCompressionNone,
+		IdentifyProperties{},
+		wsURL+"?sid=2",
+		nil,
+	)
 	require.NoError(t, s1.connect(ctx))
 	require.NoError(t, s2.connect(ctx))
 	sm.shards = []*Shard{s1, s2}
@@ -105,7 +129,11 @@ func TestClient_WebhookEventsHandlerLazyKeyConcurrency(t *testing.T) {
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
-	whClient := New(context.Background(), WithPublicKey(hex.EncodeToString(pub)), WithLogger(slog.New(slog.DiscardHandler)))
+	whClient := New(
+		context.Background(),
+		WithPublicKey(hex.EncodeToString(pub)),
+		WithLogger(slog.New(slog.DiscardHandler)),
+	)
 	whClient.publicKeyBytes = nil // trigger lazy hex decoding concurrently
 	handler := whClient.WebhookEventsHandler()
 
@@ -128,7 +156,12 @@ func TestClient_WebhookEventsHandlerLazyKeyConcurrency(t *testing.T) {
 func TestClient_ComputePermissionsHierarchy(t *testing.T) {
 	ctx := context.Background()
 	cache := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
-	client := New(ctx, WithToken("t"), WithCacheManager(cache), WithLogger(slog.New(slog.DiscardHandler)))
+	client := New(
+		ctx,
+		WithToken("t"),
+		WithCacheManager(cache),
+		WithLogger(slog.New(slog.DiscardHandler)),
+	)
 	defer client.Shutdown()
 
 	const guildID = Snowflake(1000)
@@ -136,7 +169,14 @@ func TestClient_ComputePermissionsHierarchy(t *testing.T) {
 	const roleAdmin = Snowflake(2002)
 
 	cache.AddGuild(ctx, Guild{ID: guildID, OwnerID: 9999})
-	cache.AddRole(ctx, Role{ID: guildID, GuildID: guildID, Permissions: PermissionViewChannel | PermissionSendMessages})
+	cache.AddRole(
+		ctx,
+		Role{
+			ID:          guildID,
+			GuildID:     guildID,
+			Permissions: PermissionViewChannel | PermissionSendMessages,
+		},
+	)
 	cache.AddRole(ctx, Role{ID: roleMod, GuildID: guildID, Permissions: PermissionManageMessages})
 	cache.AddRole(ctx, Role{ID: roleAdmin, GuildID: guildID, Permissions: PermissionAdministrator})
 
@@ -147,7 +187,10 @@ func TestClient_ComputePermissionsHierarchy(t *testing.T) {
 	// 2. regular member inherits @everyone + assigned role permissions
 	mod := Member{GuildID: guildID, ID: 55, RoleIDs: []Snowflake{roleMod}}
 	modPerms := client.ComputeMemberPermissions(ctx, mod)
-	assert.True(t, modPerms.Has(PermissionViewChannel, PermissionSendMessages, PermissionManageMessages))
+	assert.True(
+		t,
+		modPerms.Has(PermissionViewChannel, PermissionSendMessages, PermissionManageMessages),
+	)
 	assert.False(t, modPerms.Has(PermissionAdministrator))
 
 	// 3. channel overwrites precedence: @everyone deny -> role allow -> member deny
@@ -157,7 +200,11 @@ func TestClient_ComputePermissionsHierarchy(t *testing.T) {
 			GuildID:       guildID,
 			PermissionOverwrites: []PermissionOverwrite{
 				{ID: guildID, Type: PermissionOverwriteTypeRole, Deny: PermissionSendMessages},
-				{ID: roleMod, Type: PermissionOverwriteTypeRole, Allow: PermissionSendMessages | PermissionEmbedLinks},
+				{
+					ID:    roleMod,
+					Type:  PermissionOverwriteTypeRole,
+					Allow: PermissionSendMessages | PermissionEmbedLinks,
+				},
 				{ID: 55, Type: PermissionOverwriteTypeMember, Deny: PermissionEmbedLinks},
 			},
 		},

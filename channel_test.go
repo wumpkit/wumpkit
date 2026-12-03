@@ -28,7 +28,9 @@ func TestChannel_FollowedChannelInterface(t *testing.T) {
 }
 
 func TestChannel_RateLimitSecondsAndFallbackTypes(t *testing.T) {
-	ch, err := UnmarshalChannel([]byte(`{"id":"1","type":0,"guild_id":"2","rate_limit_per_user":120}`))
+	ch, err := UnmarshalChannel(
+		[]byte(`{"id":"1","type":0,"guild_id":"2","rate_limit_per_user":120}`),
+	)
 	require.NoError(t, err)
 	tc, ok := ch.(*TextChannel)
 	require.True(t, ok)
@@ -52,19 +54,55 @@ func TestChannel_UnmarshalAllTypesAndRateLimit(t *testing.T) {
 		payload   string
 		checkType any
 	}{
-		{"text", `{"id":"1","type":0,"guild_id":"10","name":"t","rate_limit_per_user":5}`, &TextChannel{}},
+		{
+			"text",
+			`{"id":"1","type":0,"guild_id":"10","name":"t","rate_limit_per_user":5}`,
+			&TextChannel{},
+		},
 		{"dm", `{"id":"2","type":1,"recipients":[]}`, &DMChannel{}},
-		{"voice", `{"id":"3","type":2,"guild_id":"10","bitrate":64000,"rate_limit_per_user":3}`, &VoiceChannel{}},
+		{
+			"voice",
+			`{"id":"3","type":2,"guild_id":"10","bitrate":64000,"rate_limit_per_user":3}`,
+			&VoiceChannel{},
+		},
 		{"group_dm", `{"id":"4","type":3,"recipients":[]}`, &GroupDMChannel{}},
 		{"category", `{"id":"5","type":4,"guild_id":"10","name":"cat"}`, &CategoryChannel{}},
-		{"announcement", `{"id":"6","type":5,"guild_id":"10","rate_limit_per_user":9}`, &AnnouncementChannel{}},
-		{"announcement_thread", `{"id":"7","type":10,"guild_id":"10","parent_id":"6","rate_limit_per_user":2}`, &ThreadChannel{}},
-		{"public_thread", `{"id":"8","type":11,"guild_id":"10","parent_id":"1","rate_limit_per_user":4}`, &ThreadChannel{}},
-		{"private_thread", `{"id":"9","type":12,"guild_id":"10","parent_id":"1","rate_limit_per_user":6}`, &ThreadChannel{}},
-		{"stage", `{"id":"10","type":13,"guild_id":"10","rate_limit_per_user":8}`, &StageVoiceChannel{}},
+		{
+			"announcement",
+			`{"id":"6","type":5,"guild_id":"10","rate_limit_per_user":9}`,
+			&AnnouncementChannel{},
+		},
+		{
+			"announcement_thread",
+			`{"id":"7","type":10,"guild_id":"10","parent_id":"6","rate_limit_per_user":2}`,
+			&ThreadChannel{},
+		},
+		{
+			"public_thread",
+			`{"id":"8","type":11,"guild_id":"10","parent_id":"1","rate_limit_per_user":4}`,
+			&ThreadChannel{},
+		},
+		{
+			"private_thread",
+			`{"id":"9","type":12,"guild_id":"10","parent_id":"1","rate_limit_per_user":6}`,
+			&ThreadChannel{},
+		},
+		{
+			"stage",
+			`{"id":"10","type":13,"guild_id":"10","rate_limit_per_user":8}`,
+			&StageVoiceChannel{},
+		},
 		{"directory", `{"id":"11","type":14,"guild_id":"10"}`, &DirectoryChannel{}},
-		{"forum", `{"id":"12","type":15,"guild_id":"10","rate_limit_per_user":12}`, &ForumChannel{}},
-		{"media", `{"id":"13","type":16,"guild_id":"10","rate_limit_per_user":14}`, &MediaChannel{}},
+		{
+			"forum",
+			`{"id":"12","type":15,"guild_id":"10","rate_limit_per_user":12}`,
+			&ForumChannel{},
+		},
+		{
+			"media",
+			`{"id":"13","type":16,"guild_id":"10","rate_limit_per_user":14}`,
+			&MediaChannel{},
+		},
 	}
 
 	for _, tc := range tests {
@@ -79,7 +117,11 @@ func TestChannel_UnmarshalAllTypesAndRateLimit(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, ch.GetID(), roundtrip.GetID())
 			if mc, ok := ch.(GuildMessageChannel); ok {
-				assert.Equal(t, mc.GetRateLimitPerUser(), roundtrip.(GuildMessageChannel).GetRateLimitPerUser())
+				assert.Equal(
+					t,
+					mc.GetRateLimitPerUser(),
+					roundtrip.(GuildMessageChannel).GetRateLimitPerUser(),
+				)
 			}
 		})
 	}

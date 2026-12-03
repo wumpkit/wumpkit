@@ -288,7 +288,11 @@ func TestWebhookEventsHandler_ConcurrentAndOversizedBody(t *testing.T) {
 	}
 	wg.Wait()
 
-	bigReq := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("a", (10<<20)+10)))
+	bigReq := httptest.NewRequest(
+		http.MethodPost,
+		"/",
+		strings.NewReader(strings.Repeat("a", (10<<20)+10)),
+	)
 	bigReq.Header.Set("X-Signature-Ed25519", strings.Repeat("00", 64))
 	bigReq.Header.Set("X-Signature-Timestamp", "1")
 	bigRec := httptest.NewRecorder()

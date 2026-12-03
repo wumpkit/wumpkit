@@ -490,7 +490,8 @@ func TestRedisCacheManager_GetChannelNilContext(t *testing.T) {
 
 	cm.AddChannel(context.Background(), ch)
 	// passing nil context must fall back without error
-	got, ok := cm.GetChannel(nil, 1001)
+	var nilCtx context.Context
+	got, ok := cm.GetChannel(nilCtx, 1001)
 	require.True(t, ok)
 	tc, ok := got.(*wumpkit.TextChannel)
 	require.True(t, ok)

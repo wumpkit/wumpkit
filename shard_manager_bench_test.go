@@ -18,7 +18,9 @@ func BenchmarkShard_DecompressZlibStream(b *testing.B) {
 	)
 	defer func() { _ = s.Shutdown() }()
 
-	payload := []byte(`{"op":0,"s":42,"t":"MESSAGE_CREATE","d":{"id":"123456789012345678","channel_id":"223456789012345678","guild_id":"323456789012345678","content":"benchmarking persistent discord zlib-stream gateway payload throughput","author":{"id":"423456789012345678","username":"benchbot","discriminator":"0"}}}`)
+	payload := []byte(
+		`{"op":0,"s":42,"t":"MESSAGE_CREATE","d":{"id":"123456789012345678","channel_id":"223456789012345678","guild_id":"323456789012345678","content":"benchmarking persistent discord zlib-stream gateway payload throughput","author":{"id":"423456789012345678","username":"benchbot","discriminator":"0"}}}`,
+	)
 
 	var wire bytes.Buffer
 	zw := zlib.NewWriter(&wire)
@@ -49,7 +51,9 @@ func BenchmarkShard_DecompressZstdStream(b *testing.B) {
 	)
 	defer func() { _ = s.Shutdown() }()
 
-	payload := []byte(`{"op":0,"s":42,"t":"MESSAGE_CREATE","d":{"id":"123456789012345678","channel_id":"223456789012345678","guild_id":"323456789012345678","content":"benchmarking persistent discord zstd-stream gateway payload throughput","author":{"id":"423456789012345678","username":"benchbot","discriminator":"0"}}}`)
+	payload := []byte(
+		`{"op":0,"s":42,"t":"MESSAGE_CREATE","d":{"id":"123456789012345678","channel_id":"223456789012345678","guild_id":"323456789012345678","content":"benchmarking persistent discord zstd-stream gateway payload throughput","author":{"id":"423456789012345678","username":"benchbot","discriminator":"0"}}}`,
+	)
 
 	var wire bytes.Buffer
 	enc, err := zstd.NewWriter(&wire)

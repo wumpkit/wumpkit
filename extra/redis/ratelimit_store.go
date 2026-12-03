@@ -186,7 +186,12 @@ func (s *RedisRateLimitStore) SetGlobalLock(until time.Time) {
 	for range maxRetries {
 		err := s.client.Watch(ctx, func(tx *goredis.Tx) error {
 			if curVal, err := tx.Get(ctx, key).Result(); err == nil {
-				if curNano, parseErr := strconv.ParseInt(curVal, 10, 64); parseErr == nil && untilNano <= curNano {
+				if curNano, parseErr := strconv.ParseInt(
+					curVal,
+					10,
+					64,
+				); parseErr == nil &&
+					untilNano <= curNano {
 					return nil
 				}
 			} else if !errors.Is(err, goredis.Nil) {

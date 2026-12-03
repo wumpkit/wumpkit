@@ -330,7 +330,12 @@ func TestREST_WebhookMultipartNoAuthAndGuildOptions(t *testing.T) {
 
 	cfg := DefaultRequesterConfig()
 	cfg.BaseURL = srv.URL
-	client := New(context.Background(), WithToken("secret_bot_token"), WithRESTConfig(cfg), WithLogger(slog.New(slog.DiscardHandler)))
+	client := New(
+		context.Background(),
+		WithToken("secret_bot_token"),
+		WithRESTConfig(cfg),
+		WithLogger(slog.New(slog.DiscardHandler)),
+	)
 	defer client.Shutdown()
 
 	_, err := client.ExecuteWebhook(context.Background(), 123, "wh_token", ExecuteWebhookOptions{
@@ -341,7 +346,11 @@ func TestREST_WebhookMultipartNoAuthAndGuildOptions(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Empty(t, gotAuthHeader.Load().(string), "ExecuteWebhook multipart must not send bot Authorization")
+	assert.Empty(
+		t,
+		gotAuthHeader.Load().(string),
+		"ExecuteWebhook multipart must not send bot Authorization",
+	)
 	assert.Contains(t, gotBody.Load().(string), `filename="evil\"name.txt"`)
 
 	tooMany := make([]Snowflake, 201)
@@ -352,6 +361,10 @@ func TestREST_WebhookMultipartNoAuthAndGuildOptions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `{"name":"new-name"}`, string(modBytes))
 
-	widgetURL := client.FetchGuildWidgetImage(context.Background(), 42, FetchGuildWidgetImageOptions{Style: GuildWidgetStyleBanner2})
+	widgetURL := client.FetchGuildWidgetImage(
+		context.Background(),
+		42,
+		FetchGuildWidgetImageOptions{Style: GuildWidgetStyleBanner2},
+	)
 	assert.Equal(t, srv.URL+"/guilds/42/widget.png?style=banner2", widgetURL)
 }

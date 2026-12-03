@@ -1494,7 +1494,9 @@ func (s *Shard) reconnect(canResume bool, expectedGen uint64) {
 			resumeDialFailures++
 			// fall back to base gateway url if the resume endpoint stays unreachable
 			if resumeDialFailures >= 2 {
-				s.logger.Warn("resume gateway url unreachable, clearing session for base gateway fallback")
+				s.logger.Warn(
+					"resume gateway url unreachable, clearing session for base gateway fallback",
+				)
 				s.clearSession()
 				s.seq.Store(0)
 			}
