@@ -7,7 +7,7 @@ weight: 50
 
 The server audit log records administrative and moderation events, such as kicked members, created roles, modified channels, and purged messages.
 
-wumpkit lets you fetch and filter audit log entries to build custom security monitors, logging bots, or moderation dashboards.
+Wumpkit lets you fetch and filter audit log entries to build security monitors, logging bots, or moderation dashboards.
 
 ## Fetching Audit Logs
 
@@ -73,12 +73,33 @@ moderatorLogs, err := client.FetchGuildAuditLog(ctx, guildID, wumpkit.FetchAudit
 * `wumpkit.AuditLogEventRoleDelete`: A role was deleted.
 * `wumpkit.AuditLogEventMessageDelete`: Messages were deleted by a moderator.
 
-## Inspecting Changes
+## Inspecting Changes (`AuditLogChangeKey`)
 
-Entries often include a list of changes detailing what was modified before and after the action:
+Each `AuditLogChange` has `Key` (`wumpkit.AuditLogChangeKey`), `OldValue` (`any`), and `NewValue` (`any`). Use `wumpkit.AuditLogChangeKey*` constants when checking what changed:
 
 ```go
 for _, change := range entry.Changes {
-	log.Printf("Key changed: %s | Old: %v | New: %v", change.Key, change.OldValue, change.NewValue)
+	switch change.Key {
+	case wumpkit.AuditLogChangeKeyName:
+		oldName, _ := change.OldValue.(string)
+		newName, _ := change.NewValue.(string)
+		log.Printf("Name changed: %q -> %q", oldName, newName)
+
+	case wumpkit.AuditLogChangeKeyBitrate:
+		oldRate, _ := change.OldValue.(float64)
+		newRate, _ := change.NewValue.(float64)
+		log.Printf("Bitrate changed: %.0f -> %.0f", oldRate, newRate)
+
+	case wumpkit.AuditLogChangeKeyAdd, wumpkit.AuditLogChangeKeyRemove:
+		if roles, ok := change.NewValue.([]any); ok {
+			for _, item := range roles {
+				if r, ok := item.(map[string]any); ok {
+					log.Printf("Role update (%s): id=%v name=%v", change.Key, r["id"], r["name"])
+				}
+			}
+		}
+	}
 }
 ```
+
+For the full list of all `AuditLogChangeKey` strings and the exact Go type (`string`, `float64`, `bool`, `[]any`, `map[string]any`) to assert on `OldValue` and `NewValue`, see [Interfaces & Dynamic Types: Audit Logs](../../core-concepts/interfaces-and-types/#audit-logs).

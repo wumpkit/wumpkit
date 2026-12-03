@@ -67,18 +67,48 @@ func registerEvents(bot *wumpkit.Client) {
 
 ## Dispatch Execution Modes
 
-By default, Wumpkit processes event handlers sequentially on each shard connection to guarantee message order and prevent race conditions on shared memory.
+By default, Wumpkit runs handlers sequentially on each shard's ordered worker queue (`HandlersExecutionSequential`). This preserves event order per shard and avoids races on shared state.
 
-If your bot processes high event volume and you want each incoming event to spawn its own goroutine, set `DispatcherExecutionModeConcurrent`:
+If your bot handles heavy traffic and each event can run independently in its own goroutine, switch to `HandlersExecutionConcurrent`:
 
 ```go
 bot := wumpkit.New(
-	ctx,
+	context.Background(),
 	wumpkit.WithToken(token),
 	wumpkit.WithDispatcherConfig(wumpkit.DispatcherConfig{
-		ExecutionMode: wumpkit.DispatcherExecutionModeConcurrent,
+		ExecutionMode: wumpkit.HandlersExecutionConcurrent,
 	}),
 )
 ```
 
-In concurrent mode, each registered handler executes in a new goroutine as soon as the event payload is unmarshaled.
+In concurrent mode, each registered handler spawns a new goroutine as soon as the event payload is unmarshaled.
+
+## Update Events and `Old*` / `New*` Diffs
+
+Many update events carry both the previous cached snapshot and the updated value, such as:
+
+- `ChannelUpdateEvent`: `OldChannel` and `NewChannel` (both `wumpkit.Channel`)
+- `GuildUpdateEvent`: `OldGuild` and `NewGuild`
+- `GuildMemberUpdateEvent`: `OldMember` and `NewMember`
+- `GuildRoleUpdateEvent`: `OldRole` and `NewRole`
+- `MessageUpdateEvent`: `OldMessage` (and embedded `Message`)
+- `UserUpdateEvent`: `OldUser` and `NewUser`
+
+Before saving the incoming update into cache, Wumpkit reads the existing copy and attaches it to `Old*`.
+
+If the entity was never cached (for example, that `CacheFlag` is off, or an older message was evicted), `Old*` will be nil or its zero value. Always check before comparing:
+
+```go
+bot.OnGuildRoleUpdate(func(ctx context.Context, event wumpkit.GuildRoleUpdateEvent) {
+	if event.OldRole.ID == 0 {
+		return
+	}
+	if event.OldRole.Name != event.NewRole.Name {
+		log.Printf("Role renamed: %s -> %s", event.OldRole.Name, event.NewRole.Name)
+	}
+})
+```
+
+## Panic Recovery in Handlers
+
+Wumpkit wraps every dispatched event with `recover()` so normal panics inside handlers are logged with a stack trace instead of crashing your bot. See [Interfaces & Dynamic Types](../../core-concepts/interfaces-and-types/) for why `*wumpkit.TypeMismatchError` is re-panicked.

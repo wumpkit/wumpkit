@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"time"
 
@@ -47,7 +48,7 @@ func main() {
 		// http rest client settings
 		wumpkit.WithRequesterConfig(wumpkit.RequesterConfig{
 			BaseURL:    "https://discord.com/api/v10",
-			Timeout:    10 * time.Second,
+			HTTPClient: &http.Client{Timeout: 10 * time.Second},
 			MaxRetries: 3,
 		}),
 	)
@@ -68,13 +69,16 @@ Sets your bot authentication token. Wumpkit verifies the token is not empty and 
 Sets a custom logger for all internal Gateway and REST logs. Accepts standard `*slog.Logger` or any type implementing Wumpkit's `Logger` interface (`Debug`, `Info`, `Warn`, `Error`). If omitted, `slog.Default()` is used.
 
 ### `WithGatewayConfig(config ShardManagerConfig)`
-Configures Gateway intents, WebSocket compression (`CompressionZstd` or `CompressionZlib`), shard counts, and identify rate limiting.
+Configures Gateway intents, WebSocket compression (`wumpkit.GatewayCompressionZlibStream`, `wumpkit.GatewayCompressionZstdStream`, or `wumpkit.GatewayCompressionNone`), shard counts, and identify rate limiting. `WithShardManagerConfig` is an alias for this option.
+
+### `WithDispatcherConfig(config DispatcherConfig)`
+Controls how event handlers run (`HandlersExecutionSequential` by default, or `HandlersExecutionConcurrent`).
 
 ### `WithRequesterConfig(config RequesterConfig)`
-Configures the HTTP client used for Discord REST requests. You can set the base URL, custom HTTP client, request timeouts, and maximum retries for transient network errors.
+Configures the HTTP client used for Discord REST requests (`WithRESTConfig` is an alias). You can set the base URL, custom HTTP client, rate limit store, and maximum retries for transient network errors.
 
-### `WithCacheManager(manager CacheManager)`
-Replaces the default cache manager with a customized in-memory cache or an external store.
+### `WithCacheConfig(config CacheConfig)` / `WithCacheManager(manager CacheManager)`
+Tunes the default in-memory cache (for example, map shard counts or `MaxMessagesPerChannel`), or swaps in an external backend such as Redis.
 
 ### `WithPublicKey(key string)`
 Sets the application public key used to verify incoming Ed25519 signatures when running a serverless HTTP bot.

@@ -67,12 +67,18 @@ for _, u := range users {
 
 ## Listening to Reaction Events
 
-To respond when a user reacts to a message, register a handler for `EventMessageReactionAdd`:
+To respond when a user reacts to a message, register a handler with `OnMessageReactionAdd`:
 
 ```go
-client.On(wumpkit.EventMessageReactionAdd, func(ctx context.Context, event *wumpkit.MessageReactionAddEvent) {
+var botUserID wumpkit.Snowflake
+
+client.OnReady(func(ctx context.Context, event wumpkit.ReadyEvent) {
+	botUserID = event.User.ID
+})
+
+client.OnMessageReactionAdd(func(ctx context.Context, event wumpkit.MessageReactionAddEvent) {
 	// ignore bot reactions if needed
-	if event.UserID == client.BotUser().ID {
+	if event.UserID == botUserID {
 		return
 	}
 

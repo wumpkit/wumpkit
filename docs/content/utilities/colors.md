@@ -5,7 +5,7 @@ weight: 2
 
 # Embed Colors & Palettes
 
-Discord embeds feature a colored sidebar strip defined by an integer RGB value (`0xRRGGBB`). Wumpkit includes a typed `Color` primitive and a comprehensive palette of predefined constants.
+Discord embeds feature a colored sidebar strip defined by an integer RGB value (`0xRRGGBB`). Wumpkit includes a typed `Color` primitive and a large set of predefined constants.
 
 ## Predefined Color Constants
 

@@ -21,17 +21,17 @@ import (
 	"github.com/wumpkit/wumpkit"
 )
 
-func createChannelWebhook(ctx context.Context, client *wumpkit.Client, channelID wumpkit.Snowflake) (*wumpkit.Webhook, error) {
+func createChannelWebhook(ctx context.Context, client *wumpkit.Client, channelID wumpkit.Snowflake) (wumpkit.Webhook, error) {
 	webhook, err := client.CreateWebhook(ctx, channelID, wumpkit.CreateWebhookOptions{
 		Name: "Deployment Alerts",
 	})
 	if err != nil {
-		return nil, err
+		return wumpkit.Webhook{}, err
 	}
 
 	fmt.Printf("Created webhook: %s (ID: %s)\n", webhook.Name, webhook.ID)
 	// webhook.Token contains the secret token needed to execute it
-	return &webhook, nil
+	return webhook, nil
 }
 ```
 
@@ -47,12 +47,13 @@ func sendAlert(ctx context.Context, client *wumpkit.Client, webhookID wumpkit.Sn
 		SetColor(wumpkit.ColorMediumSeaGreen).
 		Build()
 
-	// wait=true returns the created Message object from Discord
+	// Wait: true returns the created Message object from Discord
 	_, err := client.ExecuteWebhook(ctx, webhookID, token, wumpkit.ExecuteWebhookOptions{
 		Username:  "DeployBot",
 		AvatarURL: "https://example.com/deploybot-avatar.png",
 		Embeds:    []wumpkit.Embed{embed},
-	}, true)
+		Wait:      true,
+	})
 
 	return err
 }

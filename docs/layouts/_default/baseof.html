@@ -65,6 +65,53 @@
         }
       });
     })();
+
+    (function() {
+      var input = document.getElementById('doc-filter');
+      if (!input) return;
+
+      var groups = document.querySelectorAll('.sidebar-group');
+
+      function applyFilter() {
+        var q = input.value.trim().toLowerCase();
+        groups.forEach(function(group) {
+          var groupTitle = (group.getAttribute('data-doc-group') || '');
+          var items = group.querySelectorAll('[data-doc-item]');
+          var anyVisible = false;
+
+          items.forEach(function(item) {
+            var text = item.textContent.trim().toLowerCase() + ' ' + groupTitle;
+            var match = q === '' || text.indexOf(q) !== -1;
+            item.hidden = !match;
+            if (match) anyVisible = true;
+          });
+
+          if (q !== '' && groupTitle.indexOf(q) !== -1) {
+            items.forEach(function(item) { item.hidden = false; });
+            anyVisible = true;
+          }
+
+          group.hidden = q !== '' && !anyVisible;
+        });
+      }
+
+      input.addEventListener('input', applyFilter);
+
+      document.addEventListener('keydown', function(e) {
+        if (e.key === '/' && document.activeElement !== input) {
+          var tag = document.activeElement ? document.activeElement.tagName : '';
+          if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+            e.preventDefault();
+            input.focus();
+            input.select();
+          }
+        } else if (e.key === 'Escape' && document.activeElement === input) {
+          input.value = '';
+          applyFilter();
+          input.blur();
+        }
+      });
+    })();
   </script>
 </body>
 </html>

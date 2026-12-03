@@ -22,11 +22,15 @@ import (
 	"github.com/wumpkit/wumpkit"
 )
 
-// user context menu command
-userProfileCmd := wumpkit.NewUserCommandBuilder("User Profile").Build()
+func buildContextMenus() []wumpkit.ApplicationCommand {
+	// user context menu command
+	userProfileCmd := wumpkit.NewUserCommandBuilder("User Profile").Build()
 
-// message context menu command
-reportMessageCmd := wumpkit.NewMessageCommandBuilder("Report Message").Build()
+	// message context menu command
+	reportMessageCmd := wumpkit.NewMessageCommandBuilder("Report Message").Build()
+
+	return []wumpkit.ApplicationCommand{userProfileCmd, reportMessageCmd}
+}
 ```
 
 ## Registering Context Menus

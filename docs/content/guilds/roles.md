@@ -31,7 +31,7 @@ func createStaffRole(ctx context.Context, client *wumpkit.Client, guildID wumpki
 
 	role, err := client.CreateRole(ctx, guildID, wumpkit.CreateRoleOptions{
 		Name:        "Staff Moderator",
-		Permissions: &staffPerms,
+		Permissions: staffPerms,
 		Colors: wumpkit.RoleColors{
 			PrimaryColor: wumpkit.ColorBlurple,
 		},
@@ -70,10 +70,9 @@ Use `ModifyRole` to rename a role, change its color, or update permissions:
 
 ```go
 newPerms := wumpkit.PermissionAdministrator
-name := "Senior Moderator"
 
 _, err := client.ModifyRole(ctx, guildID, roleID, wumpkit.ModifyRoleOptions{
-	Name:        &name,
+	Name:        "Senior Moderator",
 	Permissions: &newPerms,
 	Reason:      "Promoted role permissions",
 })
@@ -114,3 +113,43 @@ for _, name := range perms.Names() {
 	log.Printf("has permission: %s", name)
 }
 ```
+
+`Permissions.Has(...)` returns `true` and `Permissions.Missing(...)` returns `0` whenever `PermissionAdministrator` is present.
+
+## Computing Server and Channel Permissions
+
+Checking whether a member can act in a specific channel involves both server-wide role permissions and channel-level overwrites:
+
+- `client.ComputeMemberPermissions(ctx, member)` (alias `MemberPermissions`): combines cached `@everyone` permissions (role ID equal to `guild.ID`) with all roles in `member.RoleIDs`. Returns `PermissionAll` if `member.ID == guild.OwnerID`, or `0` if the guild is not in cache.
+- `client.ComputeChannelPermissions(ctx, member, guildCh)` (alias `ChannelPermissions`): takes a `wumpkit.GuildChannel` and applies channel overwrites on top of the member's base permissions.
+
+```go
+func canBotSend(ctx context.Context, client *wumpkit.Client, guildID, botUserID, channelID wumpkit.Snowflake) (bool, error) {
+	member, err := client.Member(ctx, guildID, botUserID)
+	if err != nil {
+		return false, err
+	}
+
+	ch, err := client.Channel(ctx, channelID)
+	if err != nil {
+		return false, err
+	}
+
+	guildCh, ok := ch.(wumpkit.GuildChannel)
+	if !ok {
+		return true, nil // DM or Group DM channel
+	}
+
+	effective := client.ComputeChannelPermissions(ctx, member, guildCh)
+	return effective.Has(wumpkit.PermissionViewChannel, wumpkit.PermissionSendMessages), nil
+}
+```
+
+### Channel Overwrite Precedence Order
+
+When resolving overwrites (`guildCh.PermissionsFor(basePerms, member)`), Wumpkit applies Discord's rules in this order:
+
+1. **Administrator check**: if base permissions include `PermissionAdministrator`, return `PermissionAll` immediately (channel overwrites cannot block administrators).
+2. **`@everyone` overwrite**: apply channel deny first, then channel allow for `@everyone`.
+3. **Member role overwrites**: union all role denies and remove them, then union all role allows and add them (allows on one role beat denies on another role).
+4. **Member-specific overwrite**: apply channel deny, then channel allow for `member.ID`.

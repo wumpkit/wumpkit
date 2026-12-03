@@ -1,15 +1,16 @@
 <aside class="sqlite-sidebar" id="site-sidebar">
   <div class="sidebar-box">
     <div class="sidebar-box-header">Documentation</div>
+    <input type="search" id="doc-filter" class="sidebar-filter" placeholder="Filter pages (press /)" aria-label="Filter documentation pages" autocomplete="off">
     <ul class="sidebar-menu">
       <li><a href="{{ "" | relURL }}" class="{{ if .IsHome }}current{{ end }}">Overview</a></li>
       {{ range .Site.Home.Sections.ByWeight }}
-        <li class="sidebar-group">
-          <div class="sidebar-group-title">{{ .Title }}</div>
+        <li class="sidebar-group" data-doc-group="{{ lower .Title }}">
+          <div class="sidebar-group-title"><a href="{{ .RelPermalink }}" class="sidebar-group-link">{{ .Title }}</a></div>
           {{ if .Pages }}
             <ul class="sidebar-sublist">
               {{ range .Pages.ByWeight }}
-                <li>
+                <li data-doc-item="{{ lower .Title }}">
                   <a href="{{ .RelPermalink }}" class="{{ if eq $.RelPermalink .RelPermalink }}current{{ end }}">
                     {{ .Title }}
                   </a>

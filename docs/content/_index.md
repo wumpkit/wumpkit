@@ -1,50 +1,29 @@
 ---
-title: "Wumpkit Documentation"
+title: "Overview"
 ---
 
 # Wumpkit Documentation
 
-wumpkit is a lightweight, modular Discord API library for Go. It connects to Discord Gateway v10, makes REST API requests with automatic rate limiting, handles slash commands and UI interactions, and supports multi-process sharding with Redis.
+Welcome to the documentation for **Wumpkit**, a Discord API library for Go (`v1.1.0`).
 
-## Documentation Sections
-
-* [Getting Started](getting-started/): Prerequisites, installation, quickstart guide, and client options.
-* [Gateway Connection](gateway/): Connecting to the WebSocket gateway, managing intents, listening to events, and setting presence.
-* [State & Caching](caching/): In-memory caching, cache flags, memory optimization, and automatic cache-aside queries.
-* [REST Client](rest/): Direct HTTP API requests, multipart file uploads, route buckets, and rate limit handling.
-* [Messages & Content](messages/): Sending messages, rich embeds, file uploads, native polls, reactions, and history pagination.
-* [Interactions & UI](interactions/): Slash commands, buttons, select menus, popup modals, and context menus.
-* [Guilds & Moderation](guilds/): Channels, member profiles, kicks, bans, bulk bans, timeouts, roles, and audit logs.
-* [Sharding & Redis](clustering/): Multi-shard routing, latency tracking, and distributed state coordination with Redis.
-* [Webhooks & HTTP Bots](webhooks/): Traditional incoming webhooks and serverless HTTP interactions with Ed25519 verification.
-* [OAuth2 & Web Auth](oauth2/): Web authentication flows, token refreshes, and bot invitation URLs.
-* [Utilities & Formatting](utilities/): Discord markdown helpers, dynamic timestamp formatting, colors, and snowflake calculations.
+Wumpkit supports real-time WebSocket Gateway bots, HTTP-based serverless interaction workers, in-memory state caching, REST rate limiting, and multi-process scaling over Redis.
 
 ## Quick Example
-
-Here is a small bot that connects to the Gateway, listens for `!ping`, and replies with the current heartbeat latency:
 
 ```go
 package main
 
 import (
 	"context"
-	"fmt"
-	"log"
-	"os"
+	"log/slog"
 
 	"github.com/wumpkit/wumpkit"
 )
 
 func main() {
-	token := os.Getenv("DISCORD_TOKEN")
-	if token == "" {
-		log.Fatal("DISCORD_TOKEN environment variable is required")
-	}
-
 	bot := wumpkit.New(
 		context.Background(),
-		wumpkit.WithToken(token),
+		wumpkit.WithToken("your_bot_token_here"),
 		wumpkit.WithGatewayConfig(wumpkit.ShardManagerConfig{
 			Intents: wumpkit.GatewayIntentGuilds |
 				wumpkit.GatewayIntentGuildMessages |
@@ -52,23 +31,43 @@ func main() {
 		}),
 	)
 
-	bot.OnReady(func(ctx context.Context, event wumpkit.ReadyEvent) {
-		log.Printf("Logged in as %s across %d guilds", event.User.Username, len(event.Guilds))
-	})
-
 	bot.OnMessageCreate(func(ctx context.Context, event wumpkit.MessageCreateEvent) {
-		if event.Message.Author.Bot || event.Message.Content != "!ping" {
+		if event.Message.Author.Bot {
 			return
 		}
-
-		latency := bot.ShardManager().AverageLatency()
-		_, _ = bot.CreateMessage(ctx, event.Message.ChannelID, wumpkit.CreateMessageOptions{
-			Content: fmt.Sprintf("Pong! Heartbeat latency is %v", latency),
-		})
+		if event.Message.Content == "!ping" {
+			_, _ = bot.CreateMessage(ctx, event.Message.ChannelID, wumpkit.CreateMessageOptions{
+				Content: "Pong!",
+			})
+		}
 	})
 
 	if err := bot.StartGatewayWithSignals(); err != nil {
-		log.Printf("bot exited: %v", err)
+		slog.Error("gateway error", "error", err)
 	}
 }
 ```
+
+## Where to Start
+
+- **New to Wumpkit?** Read [Installation](getting-started/installation/), [Quickstart](getting-started/quickstart/), and [Client Options](getting-started/client-options/).
+- **Confused by interfaces, `any`, or option panics?** Read [Interfaces & Dynamic Types](core-concepts/interfaces-and-types/).
+- **Building commands and UI?** Check [Slash Commands](interactions/slash-commands/), [Buttons](interactions/buttons/), [Select Menus](interactions/select-menus/), [Modals & Text Inputs](interactions/modals/), and [Components V2](interactions/components-v2/).
+- **Working with state and scale?** Read [Cache-Aside Pattern](caching/cache-aside/), [Listening to Events](gateway/events/), [Rate Limiting & Buckets](rest/rate-limits/), and [Distributed Redis Cache](clustering/redis/).
+
+Tip: Press `/` anywhere on this site to filter the sidebar pages by title or topic.
+
+## All Sections
+
+* [**Getting Started**](getting-started/): Install Go 1.27+, build your first bot, and configure client options.
+* [**Core Concepts**](core-concepts/): Polymorphic interfaces (`Channel`, `Interaction`, `Component`, `ApplicationCommand`, `ApplicationCommandOption`), `any` / `RawMessage` fields, option getters, and builder/dispatcher panics.
+* [**Gateway**](gateway/): WebSocket connections, intents, event handlers, `Old*`/`New*` update diffs, and presence updates.
+* [**State & Caching**](caching/): Cache architecture, `CacheFlags`, message ring buffers, and cache-aside helpers.
+* [**REST API & Rate Limits**](rest/): HTTP requests, `DiscordRestError`, bucket tracking, and Redis stores.
+* [**Messages & Content**](messages/): Text messages, embeds, file uploads, polls, reactions, and pagination.
+* [**Interactions & UI**](interactions/): Slash commands, buttons, select menus, modals, context menus, and Components V2.
+* [**Guilds & Moderation**](guilds/): Channels, members, kicks, bans, roles, and audit logs.
+* [**Sharding & Redis**](clustering/): Auto/manual sharding, guild shard routing, and Redis cluster state.
+* [**Webhooks & HTTP Bots**](webhooks/): Incoming webhooks and Ed25519 HTTP interaction servers.
+* [**OAuth2 & Web Auth**](oauth2/): User login flows, token refresh, and bot invite URLs.
+* [**Utilities & Formatting**](utilities/): Markdown helpers, timestamps, color palettes, and snowflakes.

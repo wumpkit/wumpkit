@@ -14,3 +14,4 @@ wumpkit provides fluent builders to build UI layouts easily and high-level metho
 * [Select Menus](select-menus/): String, user, role, channel, and mentionable dropdown select menus.
 * [Modals & Text Inputs](modals/): Displaying pop-up forms, collecting user input, and handling modal submissions.
 * [Context Menus](context-menus/): Adding right-click menu items to users and messages.
+* [Components V2](components-v2/): Layout containers, sections, text displays, and separators.

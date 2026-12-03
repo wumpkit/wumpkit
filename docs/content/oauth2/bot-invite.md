@@ -17,8 +17,6 @@ Call `wumpkit.GenerateBotInviteURL` with your application ID and the permissions
 package main
 
 import (
-	"fmt"
-
 	"github.com/wumpkit/wumpkit"
 )
 

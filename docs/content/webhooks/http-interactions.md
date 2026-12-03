@@ -13,7 +13,9 @@ Wumpkit includes built-in support for Discord HTTP interactions, complete with a
 
 1. In the **Discord Developer Portal**, navigate to your application and copy your **Public Key** from the General Information page.
 2. Provide an **Interactions Endpoint URL** (e.g. `https://your-domain.com/events`). Discord sends a test `PING` to verify your server.
-3. Wumpkit verifies the `X-Signature-Ed25519` and `X-Signature-Timestamp` headers automatically on every request.
+3. Wumpkit verifies `X-Signature-Ed25519` and `X-Signature-Timestamp` on every POST request, answers `PING` checks automatically, and dispatches incoming events to your handlers.
+
+Note on deferred HTTP responses: when `WebhookEventsHandler` receives an HTTP interaction, it dispatches the event and immediately writes a deferred acknowledgement (`{"type": 5}` for slash commands, `{"type": 6}` for buttons/selects) to meet Discord's 3-second HTTP deadline. Inside your `OnInteractionCreate` handler, call `EditOriginalInteractionResponse` or `CreateFollowupMessage` to send the reply rather than `RespondMessage`. For Webhook-only events (`APPLICATION_AUTHORIZED`, etc.), Wumpkit responds with HTTP `204 No Content`.
 
 ## Standalone Server Setup
 
@@ -24,7 +26,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 
@@ -53,7 +54,13 @@ func main() {
 		}
 
 		if cmd.Data.Name == "status" {
-			_ = bot.RespondMessage(ctx, cmd, "Serverless worker online and responsive.")
+			// WebhookEventsHandler already acknowledges HTTP interactions immediately with a deferred response,
+			// so edit the original response with your final content.
+			appID := cmd.GetApplicationID()
+			msg := "Serverless worker online and responsive."
+			_, _ = bot.EditOriginalInteractionResponse(ctx, appID, cmd.GetToken(), wumpkit.EditFollowupMessageOptions{
+				Content: &msg,
+			})
 		}
 	})
 

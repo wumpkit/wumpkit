@@ -18,17 +18,21 @@ import (
 	"github.com/wumpkit/wumpkit"
 )
 
-// basic ping command
-pingCmd := wumpkit.NewSlashCommandBuilder("ping", "Check bot latency").Build()
+func buildCommands() []wumpkit.ApplicationCommand {
+	// basic ping command
+	pingCmd := wumpkit.NewSlashCommandBuilder("ping", "Check bot latency").Build()
 
-// command with options and choices
-infoCmd := wumpkit.NewSlashCommandBuilder("info", "Look up server or user information").
-	AddUserOption("target", "Target user to inspect", false).
-	AddStringOption("detail", "Detail level", false,
-		wumpkit.NewStringChoice("Standard", "standard"),
-		wumpkit.NewStringChoice("Extended", "extended"),
-	).
-	Build()
+	// command with options and choices
+	infoCmd := wumpkit.NewSlashCommandBuilder("info", "Look up server or user information").
+		AddUserOption("target", "Target user to inspect", false).
+		AddStringOption("detail", "Detail level", false,
+			wumpkit.NewStringChoice("Standard", "standard"),
+			wumpkit.NewStringChoice("Extended", "extended"),
+		).
+		Build()
+
+	return []wumpkit.ApplicationCommand{pingCmd, infoCmd}
+}
 ```
 
 You can add options for strings, integers, numbers, booleans, users, channels, roles, mentionables, and attachments.
@@ -73,10 +77,23 @@ bot.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCreat
 		_ = bot.RespondMessage(ctx, in, fmt.Sprintf("Pong! Latency is %v", latency))
 
 	case "info":
-		// read option values from in.Data.Options
+		target, hasTarget := in.Data.User("target")
+		detail, _ := in.Data.String("detail")
+		reply := "Server info"
+		if hasTarget {
+			reply = fmt.Sprintf("User: %s (detail: %s)", target.Username, detail)
+		}
+		_ = bot.RespondMessage(ctx, in, reply)
 	}
 })
 ```
+
+All option helpers available on `in.Data` (searching both top-level options and nested subcommands automatically):
+- Values: `in.Data.String(name)`, `in.Data.Int(name)`, `in.Data.Float(name)`, `in.Data.Bool(name)`
+- Resolved entities: `in.Data.User(name)`, `in.Data.Member(name)`, `in.Data.Role(name)`, `in.Data.Channel(name)`, `in.Data.Attachment(name)`
+- Subcommands & raw options: `in.Data.SubcommandGroup()`, `in.Data.Subcommand()`, `in.Data.Option(name)`
+
+For raw option decoders (`opt.Int()`, `opt.String()`, etc.) and `*TypeMismatchError`, see [Interfaces & Dynamic Types](../../core-concepts/interfaces-and-types/#slash-command-options).
 
 ## Immediate and Ephemeral Responses
 
@@ -122,10 +139,10 @@ case "info":
 If an option has autocomplete enabled, Discord sends an interaction when the user types in the option input. Respond using `bot.RespondAutocomplete`:
 
 ```go
-if auto, ok := event.Interaction.(*wumpkit.AutocompleteInteraction); ok {
+if auto, ok := event.Interaction.(*wumpkit.AutoCompleteInteraction); ok {
 	choices := []wumpkit.ApplicationCommandOptionChoice{
-		wumpkit.NewStringChoice("First Suggestion", "choice_1"),
-		wumpkit.NewStringChoice("Second Suggestion", "choice_2"),
+		{Name: "First Suggestion", Value: "choice_1"},
+		{Name: "Second Suggestion", Value: "choice_2"},
 	}
 	_ = bot.RespondAutocomplete(ctx, auto, choices)
 }

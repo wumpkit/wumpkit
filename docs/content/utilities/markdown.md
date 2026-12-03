@@ -33,8 +33,7 @@ func main() {
 	// syntax-highlighted code block
 	block := wumpkit.CodeBlock("go", "func main() {\n\tprintln(\"Hello\")\n}")
 
-	fmt.Println(bold)
-	fmt.Println(spoiler)
+	fmt.Println(bold, italic, underline, strike, spoiler, code, subtext)
 	fmt.Println(quote)
 	fmt.Println(block)
 }
@@ -69,7 +68,7 @@ func main() {
 	// default style (omitting style parameter defaults to ShortDateTime)
 	defaultTime := wumpkit.FormatTimestamp(eventTime)
 
-	fmt.Printf("Event starts %s (%s)\n", relative, defaultTime)
+	fmt.Printf("Event starts %s (%s | %s | %s)\n", relative, shortTime, longDateTime, defaultTime)
 }
 ```
 

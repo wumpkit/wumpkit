@@ -40,14 +40,40 @@ func checkCachedData(ctx context.Context, client *wumpkit.Client, guildID, chann
 		fmt.Printf("Guild Name: %s (Owner: %s)\n", guild.Name, guild.OwnerID)
 	}
 
-	// look up channel from memory
+	// look up channel from memory (returns a wumpkit.Channel interface)
 	if channel, ok := client.GetChannel(ctx, channelID); ok {
-		fmt.Printf("Channel Name: #%s\n", channel.Name)
+		if named, ok := channel.(wumpkit.NamedChannel); ok {
+			fmt.Printf("Channel Name: #%s\n", named.GetName())
+		}
 	}
 
 	// look up member in a specific guild
 	if member, ok := client.GetMember(ctx, guildID, userID); ok {
-		fmt.Printf("Member Nickname: %s\n", member.Nick)
+		fmt.Printf("Member Nickname: %s\n", member.Nickname)
 	}
 }
 ```
+
+Wait: notice `GetChannel` returns the `wumpkit.Channel` interface, so you type-assert `wumpkit.NamedChannel` (or `*wumpkit.TextChannel`) to read the name. See [Interfaces & Type Switches](../../core-concepts/interfaces-and-types/) for all channel types.
+
+## Message Ring Buffer (`MaxMessagesPerChannel`)
+
+Message caching (`CacheFlagMessages`) is off by default because busy servers produce large volumes of messages.
+
+When you turn on `CacheFlagMessages`, `InMemoryCacheManager` keeps a bounded per-channel ring buffer controlled by `CacheConfig.MaxMessagesPerChannel` (default `100`). Older messages are overwritten once a channel reaches that cap, preventing memory from growing forever.
+
+```go
+cfg := wumpkit.DefaultCacheConfig()
+cfg.MaxMessagesPerChannel = 250
+
+cacheMgr := wumpkit.NewInMemoryCacheManager(
+	wumpkit.CacheFlagGuilds|
+		wumpkit.CacheFlagChannels|
+		wumpkit.CacheFlagMessages,
+	cfg,
+)
+```
+
+## Safe `READY` Guild Hydration
+
+On Gateway `READY`, Discord initially sends minimal stub objects for guilds until each full `GUILD_CREATE` arrives. If a shard reconnects and receives `READY` while the cache is already populated, Wumpkit preserves existing cached guild data instead of overwriting it with empty stubs.

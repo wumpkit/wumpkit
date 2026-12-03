@@ -48,7 +48,7 @@ bot := wumpkit.New(
 	wumpkit.WithToken(token),
 	wumpkit.WithRequesterConfig(wumpkit.RequesterConfig{
 		BaseURL:    "https://discord.com/api/v10",
-		Timeout:    10 * time.Second,
+		HTTPClient: &http.Client{Timeout: 10 * time.Second},
 		MaxRetries: 3,
 	}),
 )
@@ -56,15 +56,31 @@ bot := wumpkit.New(
 
 ## Error Handling
 
-When Discord returns an error (such as `403 Forbidden` due to missing bot permissions or `404 Not Found` for deleted channels), Wumpkit parses the response body into structured error details:
+When Discord returns an error (such as `403 Forbidden` for missing permissions or `404 Not Found` for a deleted channel), Wumpkit parses the response into `*wumpkit.DiscordRestError`:
 
 ```go
 msg, err := client.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
 	Content: "Hello!",
 })
 if err != nil {
-	// inspect error and handle accordingly
-	log.Printf("request failed: %v\n", err)
+	var restErr *wumpkit.DiscordRestError
+	if errors.As(err, &restErr) {
+		log.Printf("discord error (http=%d code=%d): %s (fields=%v)\n",
+			restErr.StatusCode,
+			restErr.Code,
+			restErr.Message,
+			restErr.Errors,
+		)
+		// example: 10008 = Unknown Message (already deleted)
+		if restErr.Code == 10008 {
+			return nil
+		}
+	} else if errors.Is(err, wumpkit.ErrMaxRetriesExceeded) {
+		log.Printf("request timed out or failed after retries: %v\n", err)
+	}
 	return err
 }
+_ = msg
 ```
+
+`4xx` client errors (other than `429`) return immediately without retrying. `429` rate-limit responses and `5xx` server errors retry up to `MaxRetries`.

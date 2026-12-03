@@ -33,35 +33,36 @@ import (
 )
 
 func sendColorPicker(ctx context.Context, client *wumpkit.Client, channelID wumpkit.Snowflake) {
+	minVals := 1
 	menu := wumpkit.NewStringSelectMenuBuilder().
 		SetCustomID("color_select").
 		SetPlaceholder("Choose your favorite color...").
-		SetMinValues(1).
+		SetMinValues(&minVals).
 		SetMaxValues(1).
-		AddOptions(
-			wumpkit.SelectOption{
+		SetOptions([]wumpkit.SelectOptionStructure{
+			{
 				Label:       "Red",
 				Value:       "color_red",
 				Description: "Bright crimson hue",
 				Emoji:       &wumpkit.PartialEmoji{Name: "🔴"},
 			},
-			wumpkit.SelectOption{
+			{
 				Label:       "Blue",
 				Value:       "color_blue",
 				Description: "Deep ocean blue",
 				Emoji:       &wumpkit.PartialEmoji{Name: "🔵"},
 			},
-			wumpkit.SelectOption{
+			{
 				Label:       "Green",
 				Value:       "color_green",
 				Description: "Vibrant emerald green",
 				Emoji:       &wumpkit.PartialEmoji{Name: "🟢"},
 			},
-		).
+		}).
 		Build()
 
 	row := wumpkit.NewActionRowBuilder().
-		AddComponents(menu).
+		AddComponent(menu).
 		Build()
 
 	_, _ = client.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
@@ -76,11 +77,12 @@ func sendColorPicker(ctx context.Context, client *wumpkit.Client, channelID wump
 When you want users to pick a user or a role without typing names or IDs manually:
 
 ```go
+minAssignees := 1
 // user picker
 userMenu := wumpkit.NewUserSelectMenuBuilder().
 	SetCustomID("assignee_select").
 	SetPlaceholder("Select a team member...").
-	SetMinValues(1).
+	SetMinValues(&minAssignees).
 	SetMaxValues(3).
 	Build()
 
@@ -99,7 +101,10 @@ You can filter channel menus to specific types (such as only text channels or vo
 channelMenu := wumpkit.NewChannelSelectMenuBuilder().
 	SetCustomID("target_channel").
 	SetPlaceholder("Select an announcement channel...").
-	SetChannelTypes(wumpkit.ChannelTypeGuildText, wumpkit.ChannelTypeGuildAnnouncement).
+	SetChannelTypes([]wumpkit.ChannelType{
+		wumpkit.ChannelTypeGuildText,
+		wumpkit.ChannelTypeGuildAnnouncement,
+	}).
 	Build()
 ```
 

@@ -5,17 +5,19 @@ weight: 4
 
 # Bot Presence & Status
 
-You can customize your bot's online status (online, idle, do not disturb, invisible) and set rich activities (playing a game, watching a video, listening to music, or a custom text status).
+You can set your bot's online indicator (`online`, `idle`, `dnd`, `invisible`) and custom activity text ("Playing...", "Watching...", "Listening to...") while connected to the Discord Gateway.
 
-## Setting Initial Presence
+## Updating Presence on Startup and Runtime
 
-When connecting to the Gateway, you can define the bot's initial presence in your `ShardManagerConfig`:
+Call `bot.UpdatePresence(...)` once your shards are connected (for example inside `OnReady`, or later from a timer or admin command):
 
 ```go
 package main
 
 import (
 	"context"
+	"log/slog"
+	"os"
 
 	"github.com/wumpkit/wumpkit"
 )
@@ -23,58 +25,52 @@ import (
 func main() {
 	bot := wumpkit.New(
 		context.Background(),
-		wumpkit.WithToken("my_bot_token"),
+		wumpkit.WithToken(os.Getenv("DISCORD_TOKEN")),
 		wumpkit.WithGatewayConfig(wumpkit.ShardManagerConfig{
-			Presence: &wumpkit.GatewayPresenceUpdate{
-				Status: wumpkit.UserStatusOnline,
-				Activities: []wumpkit.Activity{
-					{
-						Name: "with Go code",
-						Type: wumpkit.ActivityTypeGame,
-					},
-				},
-			},
+			Intents: wumpkit.GatewayIntentGuilds,
 		}),
 	)
 
-	_ = bot
-}
-```
-
-## Updating Presence at Runtime
-
-You can change your bot's activity or status at any time during execution by calling `UpdatePresence`. This sends an Opcode 3 Presence Update across all active shards:
-
-```go
-func setWatchingStatus(client *wumpkit.Client, serverCount int) error {
-	return client.UpdatePresence(wumpkit.GatewayPresenceUpdate{
-		Status: wumpkit.UserStatusOnline,
-		Activities: []wumpkit.Activity{
-			{
-				Name: fmt.Sprintf("%d servers", serverCount),
-				Type: wumpkit.ActivityTypeWatching,
+	bot.OnReady(func(ctx context.Context, event wumpkit.ReadyEvent) {
+		err := bot.UpdatePresence(wumpkit.GatewayPresenceUpdate{
+			Status: wumpkit.UserStatusOnline,
+			Activities: []wumpkit.Activity{
+				{
+					Name: "with Go & Wumpkit",
+					Type: wumpkit.ActivityTypeGame,
+				},
 			},
-		},
+			AFK: false,
+		})
+		if err != nil {
+			slog.Error("failed to update presence", "error", err)
+		}
 	})
+
+	if err := bot.StartGatewayWithSignals(); err != nil {
+		slog.Error("bot stopped", "error", err)
+	}
 }
 ```
 
-## Status Types
+## Available Statuses and Activity Types
 
-| Constant | Description | Visual Appearance |
-| :--- | :--- | :--- |
-| `UserStatusOnline` | Active and available | Green dot |
-| `UserStatusIdle` | Away or idle | Yellow crescent |
-| `UserStatusDoNotDisturb` | Busy / DND | Red circle with minus sign |
-| `UserStatusInvisible` | Appears offline | Grey circle |
+**User statuses (`wumpkit.UserStatus`):**
+- `wumpkit.UserStatusOnline` (Green dot)
+- `wumpkit.UserStatusIdle` (Yellow moon)
+- `wumpkit.UserStatusDoNotDisturb` (Red dot)
+- `wumpkit.UserStatusInvisible` (Appears offline while still receiving events)
 
-## Activity Types
+**Activity types (`wumpkit.ActivityType`):**
+- `wumpkit.ActivityTypeGame` ("Playing ...")
+- `wumpkit.ActivityTypeListening` ("Listening to ...")
+- `wumpkit.ActivityTypeWatching` ("Watching ...")
+- `wumpkit.ActivityTypeCompeting` ("Competing in ...")
+- `wumpkit.ActivityTypeStreaming` ("Streaming ...", also set `URL` to a Twitch or YouTube stream URL)
+- `wumpkit.ActivityTypeCustom` (Custom status line)
 
-| Constant | Example Text |
-| :--- | :--- |
-| `ActivityTypeGame` | Playing **Minecraft** |
-| `ActivityTypeStreaming` | Streaming **Twitch** |
-| `ActivityTypeListening` | Listening to **Spotify** |
-| `ActivityTypeWatching` | Watching **YouTube** |
-| `ActivityTypeCompeting` | Competing in **Tournament** |
-| `ActivityTypeCustom` | Custom text status |
+## Built-in Presence Rate Limiter
+
+Discord disconnects any Gateway shard with close code `4008` ("Rate limited") if it sends more than **5 presence updates every 20 seconds**.
+
+Each `Shard` in Wumpkit includes a dedicated presence rate limiter that enforces this 5-per-20s window automatically on `UpdatePresence` calls. If your code updates presence rapidly (for example, showing live player counts), avoid calling it in a tight loop so calls do not fail or back up.

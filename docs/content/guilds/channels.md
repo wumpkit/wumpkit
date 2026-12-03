@@ -33,7 +33,9 @@ func createServerChannels(ctx context.Context, client *wumpkit.Client, guildID w
 		return
 	}
 
-	log.Printf("created channel %s (ID: %s)", textChannel.Name(), textChannel.ID())
+	if textCh, ok := textChannel.(*wumpkit.TextChannel); ok {
+		log.Printf("created channel %s (ID: %s)", textCh.Name, textCh.ID)
+	}
 }
 ```
 
@@ -100,6 +102,10 @@ if err != nil {
 }
 
 for _, ch := range channels {
-	log.Printf("#%s (Type: %v)", ch.Name(), ch.Type())
+	if named, ok := ch.(wumpkit.NamedChannel); ok {
+		log.Printf("#%s (Type: %v)", named.GetName(), ch.GetType())
+	}
 }
 ```
+
+Because channels share common interfaces (`Channel`, `NamedChannel`, `GuildChannel`, `AudioChannel`) over concrete pointer types (`*TextChannel`, `*VoiceChannel`, `*ForumChannel`, `*ThreadChannel`, and more), see [Interfaces & Type Switches](../../core-concepts/interfaces-and-types/) for all channel type switches.

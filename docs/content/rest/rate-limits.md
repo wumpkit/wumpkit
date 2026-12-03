@@ -5,52 +5,64 @@ weight: 2
 
 # Rate Limiting & Buckets
 
-Discord uses bucket-based rate limits to prevent API abuse. Each route belongs to a bucket that permits a specific number of requests within a time window.
+Discord uses bucket-based rate limits on REST endpoints. Each route group allows a fixed number of requests inside a reset window.
 
-Wumpkit includes a **pre-emptive rate limiter**. Instead of waiting for Discord to return an HTTP `429 Too Many Requests` error and then sleeping, Wumpkit tracks remaining requests locally. When a bucket is exhausted, subsequent requests pause automatically until the bucket resets.
+Wumpkit includes a **pre-emptive rate limiter**. Instead of blindly hitting HTTP `429 Too Many Requests` responses, Wumpkit tracks remaining requests per bucket and waits before sending the next request when a bucket hits `0`.
 
 ## How Buckets Work
 
-Discord routes are grouped by their route pattern and major parameters:
-- Route paths like `/channels/{channel_id}/messages` share limits per `channel_id`.
-- Guild management routes share limits per `guild_id`.
+Discord rate limits are grouped by route pattern and major parameters:
+- Channel routes like `/channels/{channel_id}/messages` share limits per `channel_id`.
+- Guild routes share limits per `guild_id`.
 - Webhook routes share limits per `webhook_id`.
 
-When Wumpkit makes an HTTP call, it reads response headers:
-- `X-RateLimit-Bucket`: Unique hash identifying the bucket
-- `X-RateLimit-Limit`: Maximum requests allowed in the current window
-- `X-RateLimit-Remaining`: Remaining requests before rate limiting kicks in
-- `X-RateLimit-Reset-After`: Seconds until the bucket resets
+Wumpkit normalizes endpoint URLs so numeric IDs on non-major parameters collapse into the same route bucket, while keeping major parameters separate.
 
-Wumpkit saves this metadata to avoid sending requests that are guaranteed to fail.
+On every response, Wumpkit reads:
+- `X-RateLimit-Bucket`: Discord's bucket hash
+- `X-RateLimit-Limit`: Max requests per window
+- `X-RateLimit-Remaining`: Remaining requests
+- `X-RateLimit-Reset-After`: Seconds until reset
+
+If Discord still returns an HTTP `429` (for example, a shared resource limit or global limit), Wumpkit reads both the `Retry-After` header and the JSON body (`retry_after` and `global`) as a fallback, sleeps with small jitter, and retries within `MaxRetries`.
 
 ## Pluggable Rate Limit Stores
 
-The rate limiter abstracts storage using the `RateLimitStore` interface.
+Rate limit tracking uses the `RateLimitStore` interface.
 
 ### In-Memory Store (Default)
-For standard, single-process bots, Wumpkit uses `NewMemoryRateLimitStore()`. It uses atomic timers and memory maps with zero configuration.
 
-### Redis Store (Multi-Cluster Setup)
-If you run multiple bot instances or separate Gateway and REST worker processes, memory stores cannot communicate with each other. You can plug in Redis so all processes share a single, synchronized rate limit bucket queue:
+For single-process bots, Wumpkit uses `NewMemoryRateLimitStore()` by default with zero setup.
+
+### Redis Store (Multi-Process Setup)
+
+If you run multiple bot processes or separate REST workers against the same bot token, use the Redis store in `github.com/wumpkit/wumpkit/extra/redis` so every process shares the same rate limit state (backed by optimistic locking via Redis `WATCH` and `TxPipelined`):
 
 ```go
+package main
+
 import (
-	"github.com/redis/go-redis/v9"
+	"context"
+	"os"
+
+	goredis "github.com/redis/go-redis/v9"
+	"github.com/wumpkit/wumpkit"
 	wumpredis "github.com/wumpkit/wumpkit/extra/redis"
 )
 
-rdb := redis.NewClient(&redis.Options{
-	Addr: "localhost:6379",
-})
+func newClusterBot(ctx context.Context) *wumpkit.Client {
+	rdb := goredis.NewClient(&goredis.Options{
+		Addr: "localhost:6379",
+	})
 
-redisStore := wumpredis.NewRateLimitStore(rdb, wumpredis.RateLimitStoreConfig{
-	KeyPrefix: "wumpkit:ratelimit:",
-})
+	redisStore := wumpredis.NewRedisRateLimitStore(rdb, "wumpkit:ratelimit:")
 
-bot := wumpkit.New(
-	ctx,
-	wumpkit.WithToken(token),
-	wumpkit.WithRateLimitStore(redisStore),
-)
+	return wumpkit.New(
+		ctx,
+		wumpkit.WithToken(os.Getenv("DISCORD_TOKEN")),
+		wumpkit.WithRequesterConfig(wumpkit.RequesterConfig{
+			RateLimitStore: redisStore,
+		}),
+	)
+}
 ```
