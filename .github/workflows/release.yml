@@ -48,16 +48,33 @@ jobs:
         id: extract_notes
         run: |
           VERSION="${{ steps.version.outputs.version }}"
+          TAG="${{ steps.version.outputs.tag }}"
           NOTES_FILE="release_notes.md"
-          awk -v ver="$VERSION" '
-            $0 ~ "^## \\[" ver "\\]" { flag=1; next }
-            flag && /^## \[/ { flag=0 }
-            flag { print }
-          ' CHANGELOG.md > "$NOTES_FILE"
+
+          extract_section() {
+            awk -v ver="$VERSION" '
+              $0 ~ "^## \\[" ver "\\]" { flag=1; next }
+              flag && /^## \[/ { flag=0 }
+              flag { print }
+            '
+          }
+
+          if git show origin/master:CHANGELOG.md >/dev/null 2>&1; then
+            git show origin/master:CHANGELOG.md | extract_section > "$NOTES_FILE"
+          fi
+          if [ ! -s "$NOTES_FILE" ] && [ -f CHANGELOG.md ]; then
+            extract_section < CHANGELOG.md > "$NOTES_FILE"
+          fi
 
           if [ ! -s "$NOTES_FILE" ]; then
-            echo "Release notes for version $VERSION not found in CHANGELOG.md; generating from git log"
-            git log -1 --pretty=format:"%B" > "$NOTES_FILE"
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+            if [ -n "$PREV_TAG" ]; then
+              echo "Release notes for version $VERSION not found in CHANGELOG.md; generating from commit range ${PREV_TAG}..${TAG}"
+              git log "${PREV_TAG}..${TAG}" --no-merges --pretty=format:"- %s" > "$NOTES_FILE"
+            else
+              echo "Release notes for version $VERSION not found in CHANGELOG.md; generating from last commit"
+              git log -1 --pretty=format:"%B" > "$NOTES_FILE"
+            fi
           fi
           cat "$NOTES_FILE"
 

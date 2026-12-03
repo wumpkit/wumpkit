@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-03
+
+### Added
+- Benchmarks for Gateway decompression (`zlib-stream`, `zstd-stream`), per-shard dispatcher queues, in-memory cache operations, channel/component serialization, and sharded maps.
+- Regression and integration test suites covering live WebSocket handshake, Opcode 1/7/9 recovery, fatal closes, cluster routing, dispatcher FIFO ordering, permissions hierarchy, REST retries, and Redis backends.
+- Dependency updates: `github.com/klauspost/compress` to `v1.20.5`, `github.com/testcontainers/testcontainers-go` and `modules/redis` to `v0.45.0`.
+
+### Changed
+- Reused per-shard decompression scratch buffer in `decompressZlib` (`33 KB/op` down to `324 B/op`) and single-pass channel slowmode marshaling (`2088 B/op` down to `368 B/op`).
+- Enhanced release workflow changelog lookup across `origin/master` with multi-commit range fallback.
+
+### Fixed
+- Resolved `golangci-lint` formatting (`gci`, `golines`) and `staticcheck` `SA1012` checks.
+
+## [1.0.4] - 2026-12-03
+
+### Fixed
+- Implemented persistent `zlib-stream` decompression (`compress/flate` with 32 KiB sliding dictionary window) and persistent synchronous `zstd-stream` decompression across WebSocket messages.
+- Isolated per-connection Gateway state with `connGen` and `connMu`, stopped heartbeats cleanly on Opcode 7/9, handled first-heartbeat failures, preserved resume sessions on transient write errors, and added base `gatewayURL` fallback when `resumeURL` is unreachable.
+- Replaced ticker goroutines in `DefaultShardsRateLimiter` with sliding-interval enforcement, guarded duplicate `ShardManager.Start`, fixed `RestartShard`/`RestartAll`, and cleaned up partially started shards on error.
+- Ensured `RequestGuildMembersOptions` serializes `"query":""` when `user_ids` is omitted and routed client gateway commands per guild shard (`TotalShards()`).
+- Preserved `ShardID` and populated `New*`/`Old*` fields across Gateway `Update` events, cached bot `User` on `READY`, cleaned up deleted guild emojis/stickers, and cached scheduled events.
+- Replaced overflowing dispatcher channel goroutines with non-blocking FIFO per-shard slices, synchronized concurrent handler registration, and tracked/recovered concurrent handlers during shutdown.
+- Made `Client.httpServer` atomic and fixed concurrent `publicKeyBytes` mutation and request body bounds in `WebhookEventsHandler`.
+
+## [1.0.3] - 2026-11-27
+
+### Fixed
+- Fixed asset hash fields and `ImageFormatDefault` / animated format fallback across CDN URL helpers (`Guild.BannerURL`, `Guild.SplashURLWith`, `Guild.DiscoverySplashURL`, `PartialGuild.BannerURL`, `User.BannerURL`, `User.AvatarDecorationURL`, `Application.CoverImageURLWith`).
+- Converted channel `RateLimitPerUser` JSON serialization to Discord integer seconds and added `DirectoryChannel`, `UnknownChannel`, and `UnknownComponent` fallbacks.
+- Forwarded `NoAuth` for multipart webhook uploads, escaped multipart filenames, percent-encoded UTF-8 `X-Audit-Log-Reason` headers, clamped negative `MaxRetries`, handled `json.Marshal` errors across REST endpoints, returned errors instead of panicking in `BulkBanMembers`, added `omitempty` on `ModifyGuildOptions`, and honored `BaseURL` in `FetchGuildWidgetImage`.
+
+## [1.0.2] - 2026-11-22
+
+### Fixed
+- Prevented unseen zero-value bucket allocation in `MemoryStore.Reserve`, added periodic bucket cleanup, removed unbounded/stale `pathCache`, synchronized `tokenBucket`, and clamped missing `Remaining` on shared 429s.
+- Cleaned up guild scheduled events, auto-moderation rules, stage instances, and channel messages in `DelGuild` / `DelGuildChannels`.
+- Added nil context fallback in `RedisCacheManager.GetChannel`, removed old voice channel memberships on channel moves in `AddVoiceState`, replaced blocking `Keys` with `Scan`, and made `RedisRateLimitStore.SetGlobalLock` monotonic.
+
+## [1.0.1] - 2026-10-27
+
+### Changed
+- Updated module path and references from `wumpkit-go` to `github.com/wumpkit/wumpkit` and updated CI workflows to Go 1.27.x.
+
 ## [1.0.0] - 2026-10-26
 
 ### Added
