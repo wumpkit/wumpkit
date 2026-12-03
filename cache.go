@@ -810,6 +810,11 @@ func (c *InMemoryCacheManager) AddMessage(ctx context.Context, message Message) 
 			if !exists || list == nil {
 				list = make([]Snowflake, 0, min(maxPerChannel, 16))
 			}
+			for _, id := range list {
+				if id == message.ID {
+					return list
+				}
+			}
 			list = append(list, message.ID)
 			if len(list) > maxPerChannel {
 				evictedID = list[0]
@@ -1038,36 +1043,41 @@ func (c *InMemoryCacheManager) DelUser(ctx context.Context, userID Snowflake) bo
 
 func (c *InMemoryCacheManager) DelGuild(ctx context.Context, guildID Snowflake) bool {
 	_, ok := c.guilds.Delete(guildID)
-	if ok {
-		c.DelGuildMembers(ctx, guildID)
-		c.DelGuildChannels(ctx, guildID)
-		c.DelGuildVoiceStates(ctx, guildID)
-		c.DelGuildRoles(ctx, guildID)
-		c.DelGuildEmojis(ctx, guildID)
-		c.DelGuildStickers(ctx, guildID)
 
-		var eventIDs []Snowflake
-		c.scheduledEvents.Range(func(id Snowflake, evt GuildScheduledEvent) bool {
-			if evt.GuildID == guildID {
-				eventIDs = append(eventIDs, id)
-			}
-			return true
-		})
-		for _, id := range eventIDs {
-			c.scheduledEvents.Delete(id)
+	c.DelGuildMembers(ctx, guildID)
+	c.DelGuildChannels(ctx, guildID)
+	c.DelGuildVoiceStates(ctx, guildID)
+	c.DelGuildRoles(ctx, guildID)
+	c.DelGuildEmojis(ctx, guildID)
+	c.DelGuildStickers(ctx, guildID)
+
+	var eventIDs []Snowflake
+	c.scheduledEvents.Range(func(id Snowflake, evt GuildScheduledEvent) bool {
+		if evt.GuildID == guildID {
+			eventIDs = append(eventIDs, id)
 		}
+		return true
+	})
+	for _, id := range eventIDs {
+		c.scheduledEvents.Delete(id)
+	}
 
-		var ruleIDs []Snowflake
-		c.autoModRules.Range(func(id Snowflake, rule AutoModerationRule) bool {
-			if rule.GuildID == guildID {
-				ruleIDs = append(ruleIDs, id)
-			}
-			return true
-		})
-		for _, id := range ruleIDs {
-			c.autoModRules.Delete(id)
+	if ruleIDs, hasRules := c.guildToAutoModRuleIDs.Delete(guildID); hasRules {
+		for ruleID := range ruleIDs {
+			c.autoModRules.Delete(ruleID)
 		}
 	}
+	var fallbackRuleIDs []Snowflake
+	c.autoModRules.Range(func(id Snowflake, rule AutoModerationRule) bool {
+		if rule.GuildID == guildID {
+			fallbackRuleIDs = append(fallbackRuleIDs, id)
+		}
+		return true
+	})
+	for _, id := range fallbackRuleIDs {
+		c.autoModRules.Delete(id)
+	}
+
 	return ok
 }
 
@@ -1094,28 +1104,79 @@ func (c *InMemoryCacheManager) DelMember(ctx context.Context, guildID, userID Sn
 
 func (c *InMemoryCacheManager) DelChannel(ctx context.Context, channelID Snowflake) bool {
 	channel, ok := c.channels.Delete(channelID)
+	c.stageInstances.Delete(channelID)
+	if list, hasMessages := c.channelToMessageIDs.Delete(channelID); hasMessages {
+		for _, mid := range list {
+			c.messages.Delete(mid)
+		}
+	}
+
+	var guildID Snowflake
 	if ok {
-		if list, hasMessages := c.channelToMessageIDs.Delete(channelID); hasMessages {
-			for _, mid := range list {
-				c.messages.Delete(mid)
+		if guildChannel, isGuild := channel.(GuildChannel); isGuild {
+			guildID = guildChannel.GetGuildID()
+		}
+	}
+
+	if vsUsers, hasVS := c.channelToVoiceStateUserIDs.Delete(channelID); hasVS {
+		if guildID != 0 {
+			for uid := range vsUsers {
+				c.voiceStates.Delete(SnowflakePairKey{A: guildID, B: uid})
+				res := c.guildToVoiceStateUserIDs.Compute(
+					guildID,
+					func(set map[Snowflake]struct{}, exists bool) map[Snowflake]struct{} {
+						if exists && set != nil {
+							delete(set, uid)
+							return set
+						}
+						return nil
+					},
+				)
+				if len(res) == 0 {
+					c.guildToVoiceStateUserIDs.Delete(guildID)
+				}
+			}
+		} else {
+			var orphanKeys []SnowflakePairKey
+			c.voiceStates.Range(func(k SnowflakePairKey, vs VoiceState) bool {
+				if vs.ChannelID == channelID {
+					orphanKeys = append(orphanKeys, k)
+				}
+				return true
+			})
+			for _, k := range orphanKeys {
+				c.voiceStates.Delete(k)
+				res := c.guildToVoiceStateUserIDs.Compute(
+					k.A,
+					func(set map[Snowflake]struct{}, exists bool) map[Snowflake]struct{} {
+						if exists && set != nil {
+							delete(set, k.B)
+							return set
+						}
+						return nil
+					},
+				)
+				if len(res) == 0 {
+					c.guildToVoiceStateUserIDs.Delete(k.A)
+				}
 			}
 		}
-		if guildChannel, ok := channel.(GuildChannel); ok {
-			res := c.guildToChannelIDs.Compute(
-				guildChannel.GetGuildID(),
-				func(set map[Snowflake]struct{}, exists bool) map[Snowflake]struct{} {
-					if exists && set != nil {
-						delete(set, channelID)
-						return set
-					}
-					return nil
-				},
-			)
-			if len(res) == 0 {
-				c.guildToChannelIDs.Delete(guildChannel.GetGuildID())
-			}
+	}
+
+	if guildID != 0 {
+		res := c.guildToChannelIDs.Compute(
+			guildID,
+			func(set map[Snowflake]struct{}, exists bool) map[Snowflake]struct{} {
+				if exists && set != nil {
+					delete(set, channelID)
+					return set
+				}
+				return nil
+			},
+		)
+		if len(res) == 0 {
+			c.guildToChannelIDs.Delete(guildID)
 		}
-		c.channelToVoiceStateUserIDs.Delete(channelID)
 	}
 	return ok
 }
@@ -1123,7 +1184,7 @@ func (c *InMemoryCacheManager) DelChannel(ctx context.Context, channelID Snowfla
 func (c *InMemoryCacheManager) DelMessage(ctx context.Context, messageID Snowflake) bool {
 	msg, ok := c.messages.Delete(messageID)
 	if ok && msg.ChannelID != 0 {
-		c.channelToMessageIDs.Compute(
+		res := c.channelToMessageIDs.Compute(
 			msg.ChannelID,
 			func(list []Snowflake, exists bool) []Snowflake {
 				if !exists || len(list) == 0 {
@@ -1137,6 +1198,9 @@ func (c *InMemoryCacheManager) DelMessage(ctx context.Context, messageID Snowfla
 				return list
 			},
 		)
+		if len(res) == 0 {
+			c.channelToMessageIDs.Delete(msg.ChannelID)
+		}
 	}
 	return ok
 }

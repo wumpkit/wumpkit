@@ -289,7 +289,7 @@ func (h *guildDeleteHandlers) handleEvent(
 		return
 	}
 
-	if cache != nil && cache.CacheFlags().Has(CacheFlagGuilds) {
+	if cache != nil {
 		cache.DelGuild(ctx, evt.ID)
 	}
 
@@ -348,8 +348,8 @@ func (h *channelUpdateHandlers) handleEvent(
 	}
 
 	if cache != nil {
-		if ch, ok := evt.NewChannel.(GuildChannel); ok {
-			if oldCh, ok := cache.GetChannel(ctx, ch.GetID()); ok {
+		if evt.NewChannel != nil {
+			if oldCh, ok := cache.GetChannel(ctx, evt.NewChannel.GetID()); ok {
 				evt.OldChannel = oldCh
 			}
 		}
@@ -383,7 +383,7 @@ func (h *channelDeleteHandlers) handleEvent(
 		return
 	}
 
-	if cache != nil && cache.CacheFlags().Has(CacheFlagChannels) {
+	if cache != nil && evt.Channel != nil {
 		cache.DelChannel(ctx, evt.Channel.GetID())
 	}
 
@@ -503,7 +503,7 @@ func (h *threadDeleteHandlers) handleEvent(
 		return
 	}
 
-	if cache != nil && cache.CacheFlags().Has(CacheFlagChannels) {
+	if cache != nil {
 		cache.DelChannel(ctx, evt.ID)
 	}
 
@@ -531,6 +531,16 @@ func (h *threadListSyncHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "THREAD_LIST_SYNC", "error", err)
 		return
 	}
+
+	if cache != nil && cache.CacheFlags().Has(CacheFlagChannels) {
+		for i := range evt.Threads {
+			if evt.Threads[i].GuildID == 0 {
+				evt.Threads[i].GuildID = evt.GuildID
+			}
+			cache.AddChannel(ctx, &evt.Threads[i])
+		}
+	}
+
 	h.dispatch(ctx, evt, concurrent)
 }
 
@@ -1005,6 +1015,11 @@ func (h *guildBanAddHandlers) handleEvent(
 		h.logger.Error("failed parsing event data", "event", "GUILD_BAN_ADD", "error", err)
 		return
 	}
+
+	if cache != nil && cache.CacheFlags().Has(CacheFlagMembers) && evt.User.ID != 0 {
+		cache.DelMember(ctx, evt.GuildID, evt.User.ID)
+	}
+
 	h.dispatch(ctx, evt, concurrent)
 }
 
@@ -1512,8 +1527,15 @@ func (h *messageCreateHandlers) handleEvent(
 		return
 	}
 
-	if cache != nil && cache.CacheFlags().Has(CacheFlagMessages) {
-		cache.AddMessage(ctx, evt.Message)
+	if cache != nil {
+		if cache.CacheFlags().Has(CacheFlagMessages) {
+			cache.AddMessage(ctx, evt.Message)
+		}
+		if cache.CacheFlags().Has(CacheFlagUsers) &&
+			evt.Message.Author.ID != 0 &&
+			evt.Message.WebhookID == 0 {
+			cache.AddUser(ctx, evt.Message.Author)
+		}
 	}
 
 	h.dispatch(ctx, evt, concurrent)
@@ -1542,11 +1564,35 @@ func (h *messageUpdateHandlers) handleEvent(
 	}
 
 	if cache != nil {
+		toCache := evt.NewMessage
 		if oldMsg, ok := cache.GetMessage(ctx, evt.NewMessage.ID); ok {
 			evt.OldMessage = oldMsg
+			if toCache.ChannelID == 0 {
+				toCache.ChannelID = oldMsg.ChannelID
+			}
+			if toCache.GuildID == 0 {
+				toCache.GuildID = oldMsg.GuildID
+			}
+			if toCache.Author.ID == 0 {
+				toCache.Author = oldMsg.Author
+				if toCache.Timestamp.IsZero() {
+					toCache.Timestamp = oldMsg.Timestamp
+				}
+				if toCache.Type == 0 {
+					toCache.Type = oldMsg.Type
+				}
+				if toCache.Content == "" && toCache.EditedTimestamp == nil {
+					toCache.Content = oldMsg.Content
+				}
+			}
 		}
 		if cache.CacheFlags().Has(CacheFlagMessages) {
-			cache.AddMessage(ctx, evt.NewMessage)
+			cache.AddMessage(ctx, toCache)
+		}
+		if cache.CacheFlags().Has(CacheFlagUsers) &&
+			toCache.Author.ID != 0 &&
+			toCache.WebhookID == 0 {
+			cache.AddUser(ctx, toCache.Author)
 		}
 	}
 
@@ -2092,6 +2138,12 @@ func (h *voiceStateUpdateHandlers) handleEvent(
 			} else {
 				cache.AddVoiceState(ctx, evt.NewState.VoiceState)
 			}
+		}
+		if evt.NewState.Member.ID != 0 && cache.CacheFlags().Has(CacheFlagMembers) {
+			cache.AddMember(ctx, evt.NewState.Member.Member)
+		}
+		if evt.NewState.Member.User.ID != 0 && cache.CacheFlags().Has(CacheFlagUsers) {
+			cache.AddUser(ctx, evt.NewState.Member.User)
 		}
 	}
 

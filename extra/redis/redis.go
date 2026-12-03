@@ -251,6 +251,10 @@ func (r *RedisCacheManager) messageKey(messageID wumpkit.Snowflake) string {
 	return r.prefix + "message:" + messageID.String()
 }
 
+func (r *RedisCacheManager) channelMessagesSetKey(channelID wumpkit.Snowflake) string {
+	return r.prefix + "channel_messages:" + channelID.String()
+}
+
 func (r *RedisCacheManager) voiceStateKey(guildID, userID wumpkit.Snowflake) string {
 	return r.prefix + "voicestate:" + guildID.String() + ":" + userID.String()
 }
@@ -295,8 +299,16 @@ func (r *RedisCacheManager) scheduledEventKey(eventID wumpkit.Snowflake) string 
 	return r.prefix + "event:" + eventID.String()
 }
 
+func (r *RedisCacheManager) guildScheduledEventsSetKey(guildID wumpkit.Snowflake) string {
+	return r.prefix + "guild_events:" + guildID.String()
+}
+
 func (r *RedisCacheManager) autoModRuleKey(ruleID wumpkit.Snowflake) string {
 	return r.prefix + "automod:" + ruleID.String()
+}
+
+func (r *RedisCacheManager) guildAutoModRulesSetKey(guildID wumpkit.Snowflake) string {
+	return r.prefix + "guild_automod:" + guildID.String()
 }
 
 func (r *RedisCacheManager) ctxOrFallback(ctx context.Context) context.Context {
@@ -1030,10 +1042,21 @@ func (r *RedisCacheManager) AddChannel(ctx context.Context, channel wumpkit.Chan
 }
 
 func (r *RedisCacheManager) AddMessage(ctx context.Context, message wumpkit.Message) {
+	ctx = r.ctxOrFallback(ctx)
 	if !r.CacheFlags().Has(wumpkit.CacheFlagMessages) {
 		return
 	}
-	_ = r.setJSON(ctx, r.messageKey(message.ID), wumpkit.CacheFlagMessages, message)
+	pipe := r.client.Pipeline()
+	data, err := json.Marshal(message)
+	if err != nil {
+		return
+	}
+	ttl := r.getTTL(wumpkit.CacheFlagMessages)
+	pipe.Set(ctx, r.messageKey(message.ID), data, ttl)
+	if message.ChannelID != 0 {
+		pipe.SAdd(ctx, r.channelMessagesSetKey(message.ChannelID), message.ID.String())
+	}
+	_, _ = pipe.Exec(ctx)
 }
 
 func (r *RedisCacheManager) AddVoiceState(ctx context.Context, voiceState wumpkit.VoiceState) {
@@ -1131,20 +1154,42 @@ func (r *RedisCacheManager) AddGuildScheduledEvent(
 	ctx context.Context,
 	event wumpkit.GuildScheduledEvent,
 ) {
+	ctx = r.ctxOrFallback(ctx)
 	if !r.CacheFlags().Has(wumpkit.CacheFlagGuildScheduledEvents) {
 		return
 	}
-	_ = r.setJSON(ctx, r.scheduledEventKey(event.ID), wumpkit.CacheFlagGuildScheduledEvents, event)
+	pipe := r.client.Pipeline()
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	ttl := r.getTTL(wumpkit.CacheFlagGuildScheduledEvents)
+	pipe.Set(ctx, r.scheduledEventKey(event.ID), data, ttl)
+	if event.GuildID != 0 {
+		pipe.SAdd(ctx, r.guildScheduledEventsSetKey(event.GuildID), event.ID.String())
+	}
+	_, _ = pipe.Exec(ctx)
 }
 
 func (r *RedisCacheManager) AddAutoModerationRule(
 	ctx context.Context,
 	rule wumpkit.AutoModerationRule,
 ) {
+	ctx = r.ctxOrFallback(ctx)
 	if !r.CacheFlags().Has(wumpkit.CacheFlagAutoModerationRules) {
 		return
 	}
-	_ = r.setJSON(ctx, r.autoModRuleKey(rule.ID), wumpkit.CacheFlagAutoModerationRules, rule)
+	pipe := r.client.Pipeline()
+	data, err := json.Marshal(rule)
+	if err != nil {
+		return
+	}
+	ttl := r.getTTL(wumpkit.CacheFlagAutoModerationRules)
+	pipe.Set(ctx, r.autoModRuleKey(rule.ID), data, ttl)
+	if rule.GuildID != 0 {
+		pipe.SAdd(ctx, r.guildAutoModRulesSetKey(rule.GuildID), rule.ID.String())
+	}
+	_, _ = pipe.Exec(ctx)
 }
 
 /*****************************
@@ -1155,13 +1200,35 @@ func (r *RedisCacheManager) DelUser(ctx context.Context, userID wumpkit.Snowflak
 	return r.delKeys(ctx, r.userKey(userID))
 }
 
+func (r *RedisCacheManager) delSetAndMembers(
+	ctx context.Context,
+	setKey, itemPrefix string,
+) {
+	ids, err := r.client.SMembers(ctx, setKey).Result()
+	if err == nil && len(ids) > 0 {
+		keys := make([]string, len(ids)+1)
+		for i, id := range ids {
+			keys[i] = itemPrefix + id
+		}
+		keys[len(ids)] = setKey
+		r.delKeys(ctx, keys...)
+		return
+	}
+	r.delKeys(ctx, setKey)
+}
+
 func (r *RedisCacheManager) DelGuild(ctx context.Context, guildID wumpkit.Snowflake) bool {
+	ctx = r.ctxOrFallback(ctx)
 	_ = r.DelGuildMembers(ctx, guildID)
 	_ = r.DelGuildChannels(ctx, guildID)
 	_ = r.DelGuildRoles(ctx, guildID)
 	_ = r.DelGuildVoiceStates(ctx, guildID)
 	_ = r.DelGuildEmojis(ctx, guildID)
 	_ = r.DelGuildStickers(ctx, guildID)
+
+	r.delSetAndMembers(ctx, r.guildScheduledEventsSetKey(guildID), r.prefix+"event:")
+	r.delSetAndMembers(ctx, r.guildAutoModRulesSetKey(guildID), r.prefix+"automod:")
+
 	return r.delKeys(ctx, r.guildKey(guildID))
 }
 
@@ -1178,16 +1245,48 @@ func (r *RedisCacheManager) DelMember(ctx context.Context, guildID, userID wumpk
 	return ok && delCmd.Val() > 0
 }
 
+func (r *RedisCacheManager) delChannelDependents(
+	ctx context.Context,
+	channelID wumpkit.Snowflake,
+	guildID wumpkit.Snowflake,
+) {
+	r.delSetAndMembers(ctx, r.channelMessagesSetKey(channelID), r.prefix+"message:")
+
+	vsKey := r.channelVoiceStatesSetKey(channelID)
+	vsUsers, err := r.client.SMembers(ctx, vsKey).Result()
+	if err == nil && len(vsUsers) > 0 && guildID != 0 {
+		pipe := r.client.Pipeline()
+		for _, uid := range vsUsers {
+			pipe.Del(ctx, r.prefix+"voicestate:"+guildID.String()+":"+uid)
+			pipe.SRem(ctx, r.guildVoiceStatesSetKey(guildID), uid)
+		}
+		pipe.Del(ctx, vsKey)
+		_, _ = pipe.Exec(ctx)
+	} else {
+		r.delKeys(ctx, vsKey)
+	}
+
+	r.delKeys(ctx, r.stageInstanceKey(channelID))
+}
+
 func (r *RedisCacheManager) DelChannel(ctx context.Context, channelID wumpkit.Snowflake) bool {
+	ctx = r.ctxOrFallback(ctx)
+	var guildID wumpkit.Snowflake
 	if ch, ok := r.GetChannel(ctx, channelID); ok {
 		if gc, ok := ch.(wumpkit.GuildChannel); ok && gc.GetGuildID() != 0 {
-			r.client.SRem(ctx, r.guildChannelsSetKey(gc.GetGuildID()), channelID.String())
+			guildID = gc.GetGuildID()
+			r.client.SRem(ctx, r.guildChannelsSetKey(guildID), channelID.String())
 		}
 	}
+	r.delChannelDependents(ctx, channelID, guildID)
 	return r.delKeys(ctx, r.channelKey(channelID))
 }
 
 func (r *RedisCacheManager) DelMessage(ctx context.Context, messageID wumpkit.Snowflake) bool {
+	ctx = r.ctxOrFallback(ctx)
+	if msg, ok := r.GetMessage(ctx, messageID); ok && msg.ChannelID != 0 {
+		r.client.SRem(ctx, r.channelMessagesSetKey(msg.ChannelID), messageID.String())
+	}
 	return r.delKeys(ctx, r.messageKey(messageID))
 }
 
@@ -1279,6 +1378,10 @@ func (r *RedisCacheManager) DelGuildScheduledEvent(
 	ctx context.Context,
 	eventID wumpkit.Snowflake,
 ) bool {
+	ctx = r.ctxOrFallback(ctx)
+	if ev, ok := r.GetGuildScheduledEvent(ctx, eventID); ok && ev.GuildID != 0 {
+		r.client.SRem(ctx, r.guildScheduledEventsSetKey(ev.GuildID), eventID.String())
+	}
 	return r.delKeys(ctx, r.scheduledEventKey(eventID))
 }
 
@@ -1286,6 +1389,10 @@ func (r *RedisCacheManager) DelAutoModerationRule(
 	ctx context.Context,
 	guildID, ruleID wumpkit.Snowflake,
 ) bool {
+	ctx = r.ctxOrFallback(ctx)
+	if guildID != 0 {
+		r.client.SRem(ctx, r.guildAutoModRulesSetKey(guildID), ruleID.String())
+	}
 	return r.delKeys(ctx, r.autoModRuleKey(ruleID))
 }
 
@@ -1298,6 +1405,9 @@ func (r *RedisCacheManager) DelGuildChannels(ctx context.Context, guildID wumpki
 	keys := make([]string, len(ids)+1)
 	for i, id := range ids {
 		keys[i] = r.prefix + "channel:" + id
+		if cid, parseErr := wumpkit.ParseSnowflake(id); parseErr == nil {
+			r.delChannelDependents(ctx, cid, guildID)
+		}
 	}
 	keys[len(ids)] = r.guildChannelsSetKey(guildID)
 	return r.delKeys(ctx, keys...)
@@ -1340,11 +1450,16 @@ func (r *RedisCacheManager) DelGuildVoiceStates(
 	if err != nil {
 		return false
 	}
-	keys := make([]string, len(ids)+1)
-	for i, id := range ids {
-		keys[i] = r.prefix + "voicestate:" + guildID.String() + ":" + id
+	keys := make([]string, 0, len(ids)*2+1)
+	for _, id := range ids {
+		if uid, parseErr := wumpkit.ParseSnowflake(id); parseErr == nil {
+			if vs, ok := r.GetVoiceState(ctx, guildID, uid); ok && vs.ChannelID != 0 {
+				r.client.SRem(ctx, r.channelVoiceStatesSetKey(vs.ChannelID), id)
+			}
+		}
+		keys = append(keys, r.prefix+"voicestate:"+guildID.String()+":"+id)
 	}
-	keys[len(ids)] = r.guildVoiceStatesSetKey(guildID)
+	keys = append(keys, r.guildVoiceStatesSetKey(guildID))
 	return r.delKeys(ctx, keys...)
 }
 

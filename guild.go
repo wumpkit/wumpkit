@@ -969,9 +969,32 @@ func (g *GatewayGuild) UnmarshalJSON(buf []byte) error {
 	}
 	for i := range len(g.Members) {
 		g.Members[i].GuildID = g.ID
+		if g.Members[i].ID == 0 && g.Members[i].User.ID != 0 {
+			g.Members[i].ID = g.Members[i].User.ID
+		}
 	}
 	for i := range len(g.VoiceStates) {
 		g.VoiceStates[i].GuildID = g.ID
+	}
+	for i := range len(g.Threads) {
+		if g.Threads[i].GuildID == 0 {
+			g.Threads[i].GuildID = g.ID
+		}
+	}
+	for i := range len(g.StageInstances) {
+		if g.StageInstances[i].GuildID == 0 {
+			g.StageInstances[i].GuildID = g.ID
+		}
+	}
+	for i := range len(g.Emojis) {
+		if g.Emojis[i].GuildID == 0 {
+			g.Emojis[i].GuildID = g.ID
+		}
+	}
+	for i := range len(g.Stickers) {
+		if g.Stickers[i].GuildID == 0 {
+			g.Stickers[i].GuildID = g.ID
+		}
 	}
 
 	if temp.Channels != nil {

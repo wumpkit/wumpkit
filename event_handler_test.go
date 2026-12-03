@@ -70,6 +70,8 @@ func TestEventHandler_GuildChannelAndThreadLifecycle(t *testing.T) {
 	g, ok := cache.GetGuild(ctx, 100)
 	require.True(t, ok)
 	assert.Equal(t, "New Guild", g.Name)
+	assert.True(t, cache.HasMember(ctx, 100, 10))
+	assert.True(t, cache.HasUser(ctx, 10))
 
 	d.Dispatch(
 		0,
@@ -354,4 +356,84 @@ func TestEventHandler_VoiceMessageAndUserSync(t *testing.T) {
 	assert.False(t, cache.HasMessage(ctx, 10))
 	assert.False(t, cache.HasMessage(ctx, 11))
 	assert.False(t, cache.HasVoiceState(ctx, 1, 5))
+}
+
+func TestEventHandler_PartialMessageUpdateAndExtraCacheSync(t *testing.T) {
+	d, cache := newTestDispatcherWithCache(t)
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	wg.Add(5)
+
+	d.OnMessageUpdate(func(ctx context.Context, evt MessageUpdateEvent) { wg.Done() })
+	d.OnThreadListSync(func(ctx context.Context, evt ThreadListSyncEvent) { wg.Done() })
+	d.OnGuildBanAdd(func(ctx context.Context, evt GuildBanAddEvent) { wg.Done() })
+	d.OnVoiceStateUpdate(func(ctx context.Context, evt VoiceStateUpdateEvent) { wg.Done() })
+	d.OnChannelDelete(func(ctx context.Context, evt ChannelDeleteEvent) { wg.Done() })
+
+	// message create caches author user, partial embed update preserves author and content
+	d.Dispatch(
+		0,
+		string(GatewayEventMessageCreate),
+		[]byte(
+			`{"id":"501","channel_id":"200","guild_id":"100","content":"check link","author":{"id":"42","username":"bob"},"timestamp":"2026-01-01T00:00:00Z"}`,
+		),
+	)
+	d.Dispatch(
+		0,
+		string(GatewayEventMessageUpdate),
+		[]byte(`{"id":"501","channel_id":"200","embeds":[{"title":"Link Preview"}]}`),
+	)
+
+	// thread list sync caches active threads
+	d.Dispatch(
+		0,
+		string(GatewayEventThreadListSync),
+		[]byte(
+			`{"guild_id":"100","threads":[{"id":"701","type":11,"parent_id":"200","name":"synced"}]}`,
+		),
+	)
+
+	// guild ban add decaches member
+	cache.AddMember(ctx, Member{ID: 77, GuildID: 100})
+	d.Dispatch(
+		0,
+		string(GatewayEventGuildBanAdd),
+		[]byte(`{"guild_id":"100","user":{"id":"77","username":"banned"}}`),
+	)
+
+	// voice state update with member caches member + user, then channel delete decaches voice state
+	d.Dispatch(
+		0,
+		string(GatewayEventChannelCreate),
+		[]byte(`{"id":"800","type":2,"guild_id":"100","name":"voice"}`),
+	)
+	d.Dispatch(
+		0,
+		string(GatewayEventVoiceStateUpdate),
+		[]byte(
+			`{"guild_id":"100","channel_id":"800","user_id":"88","session_id":"vs","member":{"user":{"id":"88","username":"vcuser"},"roles":[]}}`,
+		),
+	)
+	d.Dispatch(
+		0,
+		string(GatewayEventChannelDelete),
+		[]byte(`{"id":"800","type":2,"guild_id":"100","name":"voice"}`),
+	)
+
+	wg.Wait()
+
+	assert.True(t, cache.HasUser(ctx, 42))
+	cachedMsg, ok := cache.GetMessage(ctx, 501)
+	require.True(t, ok)
+	assert.Equal(t, Snowflake(42), cachedMsg.Author.ID)
+	assert.Equal(t, "check link", cachedMsg.Content)
+	assert.Len(t, cachedMsg.Embeds, 1)
+
+	assert.True(t, cache.HasChannel(ctx, 701))
+	assert.False(t, cache.HasMember(ctx, 100, 77))
+	assert.True(t, cache.HasMember(ctx, 100, 88))
+	assert.True(t, cache.HasUser(ctx, 88))
+	assert.False(t, cache.HasChannel(ctx, 800))
+	assert.False(t, cache.HasVoiceState(ctx, 100, 88))
 }

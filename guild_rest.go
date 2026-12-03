@@ -63,6 +63,21 @@ func (r *requester) FetchGuild(
 			)
 		return RestGuild{}, err
 	}
+	for i := range guild.Roles {
+		if guild.Roles[i].GuildID == 0 {
+			guild.Roles[i].GuildID = guildID
+		}
+	}
+	for i := range guild.Emojis {
+		if guild.Emojis[i].GuildID == 0 {
+			guild.Emojis[i].GuildID = guildID
+		}
+	}
+	for i := range guild.Stickers {
+		if guild.Stickers[i].GuildID == 0 {
+			guild.Stickers[i].GuildID = guildID
+		}
+	}
 	return guild, nil
 }
 

@@ -549,3 +549,43 @@ func TestRedisCacheManager_CountViaScan(t *testing.T) {
 	cm.AddUser(ctx, wumpkit.User{ID: 2, Username: "bob"})
 	assert.Equal(t, 2, cm.CountUsers(ctx))
 }
+
+func TestRedisCacheManager_CascadeChannelAndGuildDeletion(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	cm := wumpkitredis.NewRedisCacheManager(rdb)
+	defer cm.Close()
+
+	ctx := context.Background()
+	guildID := wumpkit.Snowflake(100)
+	chID := wumpkit.Snowflake(200)
+
+	cm.AddGuild(ctx, wumpkit.Guild{ID: guildID, Name: "G"})
+	cm.AddChannel(ctx, &wumpkit.VoiceChannel{
+		GuildChannelFields: wumpkit.GuildChannelFields{
+			ChannelFields: wumpkit.ChannelFields{ID: chID, Type: wumpkit.ChannelTypeGuildVoice},
+			GuildID:       guildID,
+		},
+	})
+	cm.AddMessage(ctx, wumpkit.Message{ID: 300, ChannelID: chID, Content: "hi"})
+	cm.AddVoiceState(ctx, wumpkit.VoiceState{GuildID: guildID, ChannelID: chID, UserID: 400})
+	cm.AddStageInstance(ctx, wumpkit.StageInstance{ID: 500, GuildID: guildID, ChannelID: chID})
+
+	assert.True(t, cm.DelChannel(ctx, chID))
+	assert.False(t, cm.HasMessage(ctx, 300))
+	assert.False(t, cm.HasVoiceState(ctx, guildID, 400))
+	assert.False(t, cm.HasStageInstance(ctx, chID))
+
+	cm.AddGuildScheduledEvent(
+		ctx,
+		wumpkit.GuildScheduledEvent{ID: 600, GuildID: guildID, Name: "ev"},
+	)
+	cm.AddAutoModerationRule(
+		ctx,
+		wumpkit.AutoModerationRule{ID: 700, GuildID: guildID, Name: "am"},
+	)
+	assert.True(t, cm.DelGuild(ctx, guildID))
+	assert.False(t, cm.HasGuildScheduledEvent(ctx, 600))
+	assert.False(t, cm.HasAutoModerationRule(ctx, 700))
+}

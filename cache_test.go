@@ -162,3 +162,65 @@ func TestCacheManager_DelGuildCleansAutoModScheduledAndMessages(t *testing.T) {
 	assert.False(t, cm.HasGuildScheduledEvent(ctx, 801))
 	assert.False(t, cm.HasMessage(ctx, 702))
 }
+
+func TestCacheManager_UpdateMessageNoDuplicateEvictionAndDelChannelVoiceStates(t *testing.T) {
+	ctx := context.Background()
+	cfg := DefaultCacheConfig()
+	cfg.MaxMessagesPerChannel = 2
+	cm := NewInMemoryCacheManager(CacheFlagsAll, cfg)
+
+	chID := Snowflake(500)
+	cm.AddMessage(ctx, Message{ID: 1, ChannelID: chID, Content: "first"})
+	cm.AddMessage(ctx, Message{ID: 2, ChannelID: chID, Content: "second"})
+	// updating message 1 must not consume a second slot in the ring buffer or later evict it
+	cm.AddMessage(ctx, Message{ID: 1, ChannelID: chID, Content: "first-edited"})
+
+	assert.True(t, cm.HasMessage(ctx, 1))
+	assert.True(t, cm.HasMessage(ctx, 2))
+	updated, ok := cm.GetMessage(ctx, 1)
+	require.True(t, ok)
+	assert.Equal(t, "first-edited", updated.Content)
+
+	// adding message 3 should evict message 1 (still oldest) without leaving duplicates
+	cm.AddMessage(ctx, Message{ID: 3, ChannelID: chID, Content: "third"})
+	assert.False(t, cm.HasMessage(ctx, 1))
+	assert.True(t, cm.HasMessage(ctx, 2))
+	assert.True(t, cm.HasMessage(ctx, 3))
+
+	// DelChannel should also clean up voice states and stage instances in that channel
+	cm.AddChannel(ctx, &VoiceChannel{
+		GuildChannelFields: GuildChannelFields{
+			ChannelFields: ChannelFields{ID: 600, Type: ChannelTypeGuildVoice},
+			GuildID:       999,
+		},
+	})
+	cm.AddVoiceState(ctx, VoiceState{GuildID: 999, ChannelID: 600, UserID: 42})
+	cm.AddStageInstance(ctx, StageInstance{ID: 601, GuildID: 999, ChannelID: 600, Topic: "talk"})
+
+	assert.True(t, cm.DelChannel(ctx, 600))
+	assert.False(t, cm.HasVoiceState(ctx, 999, 42))
+	assert.False(t, cm.HasStageInstance(ctx, 600))
+}
+
+func TestCacheManager_DelGuildWithoutGuildsFlagCleansChildren(t *testing.T) {
+	ctx := context.Background()
+	cm := NewInMemoryCacheManager(
+		CacheFlagRoles|CacheFlagMembers|CacheFlagChannels,
+		DefaultCacheConfig(),
+	)
+
+	cm.AddRole(ctx, Role{ID: 10, GuildID: 888, Name: "mod"})
+	cm.AddMember(ctx, Member{ID: 20, GuildID: 888, Nickname: "nick"})
+	cm.AddChannel(ctx, &TextChannel{
+		GuildChannelFields: GuildChannelFields{
+			ChannelFields: ChannelFields{ID: 30, Type: ChannelTypeGuildText},
+			GuildID:       888,
+		},
+	})
+
+	// returns false because guild itself was not cached, yet children must be removed
+	assert.False(t, cm.DelGuild(ctx, 888))
+	assert.False(t, cm.HasRole(ctx, 10))
+	assert.False(t, cm.HasMember(ctx, 888, 20))
+	assert.False(t, cm.HasChannel(ctx, 30))
+}
