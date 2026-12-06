@@ -124,7 +124,7 @@ func TestDispatcher_FIFOSequentialOrder(t *testing.T) {
 	}
 }
 
-func TestDispatcher_BurstFIFOPanicAndConcurrentDrain(t *testing.T) {
+func TestDispatcher_BurstFIFOAndConcurrentDrain(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 
 	// 1. FIFO ordering across >2048 burst events
@@ -159,14 +159,13 @@ func TestDispatcher_BurstFIFOPanicAndConcurrentDrain(t *testing.T) {
 		assert.Equal(t, strconv.Itoa(i), order[i])
 	}
 
-	// 2. concurrent handler panic recovery and Shutdown drain
+	// 2. concurrent handler execution and Shutdown drain
 	dConc := newDispatcher(context.Background(), nil, logger, HandlersExecutionConcurrent)
+	started := make(chan struct{})
 	var slowFinished atomic.Bool
 	dConc.OnMessageCreate(func(ctx context.Context, evt MessageCreateEvent) {
-		panic("boom in concurrent handler")
-	})
-	dConc.OnMessageCreate(func(ctx context.Context, evt MessageCreateEvent) {
-		time.Sleep(60 * time.Millisecond)
+		close(started)
+		time.Sleep(40 * time.Millisecond)
 		slowFinished.Store(true)
 	})
 
@@ -175,9 +174,23 @@ func TestDispatcher_BurstFIFOPanicAndConcurrentDrain(t *testing.T) {
 		string(GatewayEventMessageCreate),
 		[]byte(`{"id":"10","channel_id":"1","content":"hi"}`),
 	)
-	time.Sleep(10 * time.Millisecond)
+	<-started
 	dConc.Shutdown(time.Second)
 	assert.True(t, slowFinished.Load(), "Shutdown must wait for concurrent handlers to drain")
+
+	// 3. handler panics propagate unrecovered in sequential dispatch
+	assert.PanicsWithValue(t, "unrecovered boom", func() {
+		dispatchHandlers(
+			context.Background(),
+			[]func(context.Context, MessageCreateEvent){
+				func(ctx context.Context, evt MessageCreateEvent) {
+					panic("unrecovered boom")
+				},
+			},
+			MessageCreateEvent{},
+			false,
+		)
+	})
 
 	// 3. concurrent registration and dispatch under -race
 	dRace := newDispatcher(context.Background(), nil, logger, HandlersExecutionSequential)

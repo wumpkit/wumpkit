@@ -109,6 +109,25 @@ bot.OnGuildRoleUpdate(func(ctx context.Context, event wumpkit.GuildRoleUpdateEve
 })
 ```
 
-## Panic Recovery in Handlers
+## Handling Panics Yourself
 
-Wumpkit wraps every dispatched event with `recover()` so normal panics inside handlers are logged with a stack trace instead of crashing your bot. See [Interfaces & Dynamic Types](../../core-concepts/interfaces-and-types/) for why `*wumpkit.TypeMismatchError` is re-panicked.
+Wumpkit does not catch panics inside your event handlers. If a handler panics, the bot crashes with the normal Go stack trace so bugs are easy to spot.
+
+If you want to keep your bot running when a handler panics, wrap your handler with `defer recover()`:
+
+```go
+func withRecovery[E any](fn func(context.Context, E)) func(context.Context, E) {
+	return func(ctx context.Context, evt E) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("handler panic: %v", r)
+			}
+		}()
+		fn(ctx, evt)
+	}
+}
+
+bot.OnInteractionCreate(withRecovery(func(ctx context.Context, evt wumpkit.InteractionCreateEvent) {
+	// your handler code
+}))
+```

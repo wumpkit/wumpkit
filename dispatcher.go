@@ -15,7 +15,6 @@ package wumpkit
 
 import (
 	"context"
-	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -230,8 +229,7 @@ func (q *shardQueue) close() {
 type dispatchRunnerKey struct{}
 
 type dispatchRunner struct {
-	wg     *sync.WaitGroup
-	logger Logger
+	wg *sync.WaitGroup
 }
 
 // dispatcher manages registration of event handlers and dispatching of events.
@@ -460,25 +458,9 @@ func (d *dispatcher) runWorker(q *shardQueue) {
 }
 
 func (d *dispatcher) processEvent(shardID ShardID, eventName string, data []byte) {
-	defer func() {
-		if r := recover(); r != nil {
-			if tmErr, ok := r.(*TypeMismatchError); ok {
-				panic(tmErr)
-			}
-			d.logger.Error(
-				"Recovered from panic while handling event",
-				"event", eventName,
-				"shard_id", shardID,
-				"panic", r,
-				"stack", string(debug.Stack()),
-			)
-		}
-	}()
-
 	if hm, ok := d.handlersManagers[GatewayEvent(eventName)]; ok {
 		dispatchCtx := context.WithValue(d.ctx, dispatchRunnerKey{}, &dispatchRunner{
-			wg:     &d.wg,
-			logger: d.logger,
+			wg: &d.wg,
 		})
 		hm.handleEvent(
 			dispatchCtx,

@@ -16,7 +16,6 @@ package wumpkit
 import (
 	"context"
 	"encoding/json"
-	"runtime/debug"
 	"slices"
 	"sync"
 )
@@ -70,20 +69,6 @@ func dispatchHandlers[E any](
 			if runner != nil && runner.wg != nil {
 				defer runner.wg.Done()
 			}
-			defer func() {
-				if r := recover(); r != nil {
-					if tmErr, ok := r.(*TypeMismatchError); ok {
-						panic(tmErr)
-					}
-					if runner != nil && runner.logger != nil {
-						runner.logger.Error(
-							"Recovered from panic while handling event concurrently",
-							"panic", r,
-							"stack", string(debug.Stack()),
-						)
-					}
-				}
-			}()
 			h(ctx, evt)
 		}(handler)
 	}
