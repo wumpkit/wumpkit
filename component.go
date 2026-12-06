@@ -39,6 +39,12 @@ const (
 
 	// MediaGalleryMaxItems is the maximum number of items in a MediaGallery.
 	MediaGalleryMaxItems = 10
+
+	// RadioGroupMaxOptions is the maximum number of options in a RadioGroup.
+	RadioGroupMaxOptions = 10
+
+	// CheckboxGroupMaxOptions is the maximum number of options in a CheckboxGroup.
+	CheckboxGroupMaxOptions = 10
 )
 
 // ComponentType represents the type of a Discord component.
@@ -145,11 +151,82 @@ const (
 	// Style: Layout
 	// Usage: Modal
 	ComponentTypeLabel
+
+	// ComponentTypeFileUpload allows uploading files inside a modal.
+	//
+	// Style: Interactive
+	// Usage: Modal
+	ComponentTypeFileUpload
+
+	_
+
+	// ComponentTypeRadioGroup displays a single-selection list of radio options.
+	//
+	// Style: Interactive
+	// Usage: Modal
+	ComponentTypeRadioGroup
+
+	// ComponentTypeCheckboxGroup displays a multi-selection list of checkbox options.
+	//
+	// Style: Interactive
+	// Usage: Modal
+	ComponentTypeCheckboxGroup
+
+	// ComponentTypeCheckbox displays a standalone binary checkbox toggle.
+	//
+	// Style: Interactive
+	// Usage: Modal
+	ComponentTypeCheckbox
 )
 
 // Is returns true if the component's Type matches the provided one.
 func (t ComponentType) Is(componentType ComponentType) bool {
 	return t == componentType
+}
+
+// IsMessageComponent reports whether t can be used inside a message payload.
+func (t ComponentType) IsMessageComponent() bool {
+	switch t {
+	case ComponentTypeActionRow,
+		ComponentTypeButton,
+		ComponentTypeStringSelect,
+		ComponentTypeUserSelect,
+		ComponentTypeRoleSelect,
+		ComponentTypeMentionableSelect,
+		ComponentTypeChannelSelect,
+		ComponentTypeSection,
+		ComponentTypeTextDisplay,
+		ComponentTypeThumbnail,
+		ComponentTypeMediaGallery,
+		ComponentTypeFile,
+		ComponentTypeSeparator,
+		ComponentTypeContainer:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsModalComponent reports whether t can be used inside a modal payload.
+func (t ComponentType) IsModalComponent() bool {
+	switch t {
+	case ComponentTypeActionRow,
+		ComponentTypeStringSelect,
+		ComponentTypeTextInput,
+		ComponentTypeUserSelect,
+		ComponentTypeRoleSelect,
+		ComponentTypeMentionableSelect,
+		ComponentTypeChannelSelect,
+		ComponentTypeTextDisplay,
+		ComponentTypeLabel,
+		ComponentTypeFileUpload,
+		ComponentTypeRadioGroup,
+		ComponentTypeCheckboxGroup,
+		ComponentTypeCheckbox:
+		return true
+	default:
+		return false
+	}
 }
 
 // Component is an interface for all kind of components.
@@ -214,7 +291,9 @@ type ContainerSubComponent interface {
 
 // LabelSubComponent is an interface for all components that can be present in a LabelComponent.
 //
-// TextInputComponent, StringSelectMenuComponent
+// TextInputComponent, StringSelectMenuComponent, UserSelectMenuComponent,
+// RoleSelectMenuComponent, MentionableSelectMenuComponent, ChannelSelectMenuComponent,
+// FileUploadComponent, RadioGroupComponent, CheckboxGroupComponent, CheckboxComponent
 type LabelSubComponent interface {
 	Component
 	labelSubComponent()
@@ -693,9 +772,14 @@ type UserSelectMenuComponent struct {
 	//   - Min 1, max 25.
 	MaxValues int `json:"max_values,omitempty"`
 
+	// Required specifies whether the select menu must be filled in a modal.
+	Required *bool `json:"required,omitempty"`
+
 	// Disabled is whether select menu is disabled (defaults to false).
 	Disabled bool `json:"disabled,omitempty"`
 }
+
+func (UserSelectMenuComponent) labelSubComponent() {}
 
 var _ json.Marshaler = (*UserSelectMenuComponent)(nil)
 
@@ -746,12 +830,17 @@ type RoleSelectMenuComponent struct {
 	//   - Maximum 25.
 	MaxValues int `json:"max_values,omitempty"`
 
+	// Required specifies whether the select menu must be filled in a modal.
+	Required *bool `json:"required,omitempty"`
+
 	// Disabled specifies whether the select menu is disabled in a message.
 	//
 	// Note:
 	//   - Defaults to false.
 	Disabled bool `json:"disabled,omitempty"`
 }
+
+func (RoleSelectMenuComponent) labelSubComponent() {}
 
 var _ json.Marshaler = (*RoleSelectMenuComponent)(nil)
 
@@ -789,9 +878,14 @@ type MentionableSelectMenuComponent struct {
 	//   - Min 1, max 25.
 	MaxValues int `json:"max_values,omitempty"`
 
+	// Required specifies whether the select menu must be filled in a modal.
+	Required *bool `json:"required,omitempty"`
+
 	// Disabled is whether select menu is disabled (defaults to false).
 	Disabled bool `json:"disabled,omitempty"`
 }
+
+func (MentionableSelectMenuComponent) labelSubComponent() {}
 
 var _ json.Marshaler = (*MentionableSelectMenuComponent)(nil)
 
@@ -848,12 +942,17 @@ type ChannelSelectMenuComponent struct {
 	//   - Maximum 25.
 	MaxValues int `json:"max_values,omitempty"`
 
+	// Required specifies whether the select menu must be filled in a modal.
+	Required *bool `json:"required,omitempty"`
+
 	// Disabled specifies whether the select menu is disabled in a message.
 	//
 	// Note:
 	//   - Defaults to false.
 	Disabled bool `json:"disabled,omitempty"`
 }
+
+func (ChannelSelectMenuComponent) labelSubComponent() {}
 
 var _ json.Marshaler = (*ChannelSelectMenuComponent)(nil)
 
@@ -1293,10 +1392,10 @@ func (c *ContainerComponent) MarshalJSON() ([]byte, error) {
 	return json.Marshal((*NoMethod)(c))
 }
 
-// LabelComponent is a top-level layout component that wraps modal components with a label and an optional description.
+// LabelComponent is a top-level layout component that wraps a modal component with a label and an optional description.
 //
-// It is used to provide context to a single child component (e.g., TextInputComponent or StringSelectMenuComponent) in modals.
-// The description may appear above or below the component depending on the platform.
+// It wraps a single interactive child component (such as TextInputComponent, SelectMenu,
+// FileUploadComponent, RadioGroupComponent, CheckboxGroupComponent, or CheckboxComponent) in modals.
 //
 // Note:
 //   - Only available in modals.
@@ -1322,12 +1421,8 @@ type LabelComponent struct {
 	//   - May appear above or below the component depending on the platform.
 	Description string `json:"description,omitempty"`
 
-	// Components is an array containing a single child component.
-	//
-	// Valid components:
-	//   - TextInputComponent
-	//   - StringSelectMenuComponent
-	Components []LabelSubComponent `json:"components"`
+	// Component is the child component wrapped by this label.
+	Component LabelSubComponent `json:"component,omitempty"`
 }
 
 func (LabelComponent) layoutComponent() {}
@@ -1337,9 +1432,9 @@ var _ json.Unmarshaler = (*LabelComponent)(nil)
 func (c *LabelComponent) UnmarshalJSON(buf []byte) error {
 	type tempLabelComponent struct {
 		ComponentFields
-		Label       string            `json:"label"`
-		Description string            `json:"description,omitempty"`
-		Components  []json.RawMessage `json:"components"`
+		Label       string          `json:"label"`
+		Description string          `json:"description,omitempty"`
+		Component   json.RawMessage `json:"component"`
 	}
 
 	var temp tempLabelComponent
@@ -1350,23 +1445,18 @@ func (c *LabelComponent) UnmarshalJSON(buf []byte) error {
 	c.ComponentFields = temp.ComponentFields
 	c.Label = temp.Label
 	c.Description = temp.Description
+	c.Component = nil
 
-	if temp.Components != nil {
-		c.Components = make([]LabelSubComponent, 0, len(temp.Components))
-		for i := range len(temp.Components) {
-			if len(temp.Components[i]) == 0 || bytes.Equal(temp.Components[i], []byte("null")) {
-				continue
-			}
-			component, err := UnmarshalComponent(temp.Components[i])
-			if err != nil {
-				return err
-			}
-			if sub, ok := component.(LabelSubComponent); ok {
-				c.Components = append(c.Components, sub)
-			} else {
-				return errors.New("cannot unmarshal non-LabelSubComponent into LabelSubComponent")
-			}
+	if len(temp.Component) > 0 && !bytes.Equal(temp.Component, []byte("null")) {
+		component, err := UnmarshalComponent(temp.Component)
+		if err != nil {
+			return err
 		}
+		sub, ok := component.(LabelSubComponent)
+		if !ok {
+			return errors.New("cannot unmarshal non-LabelSubComponent into LabelSubComponent")
+		}
+		c.Component = sub
 	}
 
 	return nil
@@ -1377,6 +1467,146 @@ var _ json.Marshaler = (*LabelComponent)(nil)
 func (c *LabelComponent) MarshalJSON() ([]byte, error) {
 	c.Type = ComponentTypeLabel
 	type NoMethod LabelComponent
+	return json.Marshal((*NoMethod)(c))
+}
+
+// FileUploadComponent allows users to upload files inside a modal.
+//
+// FileUploadComponent must be placed inside a LabelComponent in modals.
+//
+// Reference: https://discord.com/developers/docs/components/reference#file-upload
+type FileUploadComponent struct {
+	InteractiveComponentFields
+
+	// MinValues is the minimum number of files that must be uploaded (0-10, default 1).
+	MinValues *int `json:"min_values,omitempty"`
+
+	// MaxValues is the maximum number of files that can be uploaded (1-10, default 1).
+	MaxValues int `json:"max_values,omitempty"`
+
+	// Required specifies whether uploading files is required before submitting (default true).
+	Required *bool `json:"required,omitempty"`
+}
+
+func (FileUploadComponent) labelSubComponent() {}
+
+var _ json.Marshaler = (*FileUploadComponent)(nil)
+
+func (c *FileUploadComponent) MarshalJSON() ([]byte, error) {
+	c.Type = ComponentTypeFileUpload
+	type NoMethod FileUploadComponent
+	return json.Marshal((*NoMethod)(c))
+}
+
+// RadioGroupOption represents a single selectable option inside a RadioGroupComponent.
+//
+// Reference: https://discord.com/developers/docs/components/reference#radio-group-radio-group-option-structure
+type RadioGroupOption struct {
+	// Value is the developer-defined option value (max 100 characters).
+	Value string `json:"value"`
+
+	// Label is the user-facing option label (max 100 characters).
+	Label string `json:"label"`
+
+	// Description is an optional description shown beneath the label (max 100 characters).
+	Description string `json:"description,omitempty"`
+
+	// Default marks this option as selected by default.
+	Default bool `json:"default,omitempty"`
+}
+
+// RadioGroupComponent displays a single-choice list of radio options inside a modal.
+//
+// RadioGroupComponent must be placed inside a LabelComponent in modals.
+//
+// Reference: https://discord.com/developers/docs/components/reference#radio-group
+type RadioGroupComponent struct {
+	InteractiveComponentFields
+
+	// Options is the list of radio choices to show (2-10 options).
+	Options []RadioGroupOption `json:"options,omitempty"`
+
+	// Required specifies whether selecting an option is required to submit (default true).
+	Required *bool `json:"required,omitempty"`
+}
+
+func (RadioGroupComponent) labelSubComponent() {}
+
+var _ json.Marshaler = (*RadioGroupComponent)(nil)
+
+func (c *RadioGroupComponent) MarshalJSON() ([]byte, error) {
+	c.Type = ComponentTypeRadioGroup
+	type NoMethod RadioGroupComponent
+	return json.Marshal((*NoMethod)(c))
+}
+
+// CheckboxGroupOption represents a selectable option inside a CheckboxGroupComponent.
+//
+// Reference: https://discord.com/developers/docs/components/reference#checkbox-group-checkbox-group-option-structure
+type CheckboxGroupOption struct {
+	// Value is the developer-defined option value (max 100 characters).
+	Value string `json:"value"`
+
+	// Label is the user-facing option label (max 100 characters).
+	Label string `json:"label"`
+
+	// Description is an optional description shown beneath the label (max 100 characters).
+	Description string `json:"description,omitempty"`
+
+	// Default marks this option as checked by default.
+	Default bool `json:"default,omitempty"`
+}
+
+// CheckboxGroupComponent displays a multi-selection list of checkboxes inside a modal.
+//
+// CheckboxGroupComponent must be placed inside a LabelComponent in modals.
+//
+// Reference: https://discord.com/developers/docs/components/reference#checkbox-group
+type CheckboxGroupComponent struct {
+	InteractiveComponentFields
+
+	// Options is the list of checkbox choices to show (1-10 options).
+	Options []CheckboxGroupOption `json:"options,omitempty"`
+
+	// MinValues is the minimum number of choices required (0-10, default 1).
+	MinValues *int `json:"min_values,omitempty"`
+
+	// MaxValues is the maximum number of choices allowed (1-10, defaults to len(Options)).
+	MaxValues int `json:"max_values,omitempty"`
+
+	// Required specifies whether selecting within the group is required to submit (default true).
+	Required *bool `json:"required,omitempty"`
+}
+
+func (CheckboxGroupComponent) labelSubComponent() {}
+
+var _ json.Marshaler = (*CheckboxGroupComponent)(nil)
+
+func (c *CheckboxGroupComponent) MarshalJSON() ([]byte, error) {
+	c.Type = ComponentTypeCheckboxGroup
+	type NoMethod CheckboxGroupComponent
+	return json.Marshal((*NoMethod)(c))
+}
+
+// CheckboxComponent displays a standalone binary checkbox toggle inside a modal.
+//
+// CheckboxComponent must be placed inside a LabelComponent in modals.
+//
+// Reference: https://discord.com/developers/docs/components/reference#checkbox
+type CheckboxComponent struct {
+	InteractiveComponentFields
+
+	// Default specifies whether the checkbox is checked by default.
+	Default bool `json:"default,omitempty"`
+}
+
+func (CheckboxComponent) labelSubComponent() {}
+
+var _ json.Marshaler = (*CheckboxComponent)(nil)
+
+func (c *CheckboxComponent) MarshalJSON() ([]byte, error) {
+	c.Type = ComponentTypeCheckbox
+	type NoMethod CheckboxComponent
 	return json.Marshal((*NoMethod)(c))
 }
 
@@ -1456,6 +1686,18 @@ func UnmarshalComponent(buf []byte) (Component, error) {
 		return &c, json.Unmarshal(buf, &c)
 	case ComponentTypeLabel:
 		var c LabelComponent
+		return &c, json.Unmarshal(buf, &c)
+	case ComponentTypeFileUpload:
+		var c FileUploadComponent
+		return &c, json.Unmarshal(buf, &c)
+	case ComponentTypeRadioGroup:
+		var c RadioGroupComponent
+		return &c, json.Unmarshal(buf, &c)
+	case ComponentTypeCheckboxGroup:
+		var c CheckboxGroupComponent
+		return &c, json.Unmarshal(buf, &c)
+	case ComponentTypeCheckbox:
+		var c CheckboxComponent
 		return &c, json.Unmarshal(buf, &c)
 	default:
 		var c UnknownComponent
@@ -1804,6 +2046,12 @@ func (b *UserSelectMenuBuilder) SetMaxValues(maxValues int) *UserSelectMenuBuild
 	return b
 }
 
+// SetRequired sets whether the select menu is required in a modal.
+func (b *UserSelectMenuBuilder) SetRequired(required bool) *UserSelectMenuBuilder {
+	b.selectMenu.Required = &required
+	return b
+}
+
 // SetDisabled sets whether the select menu is disabled.
 func (b *UserSelectMenuBuilder) SetDisabled(disabled bool) *UserSelectMenuBuilder {
 	b.selectMenu.Disabled = disabled
@@ -1873,6 +2121,12 @@ func (b *RoleSelectMenuBuilder) SetMinValues(minValues *int) *RoleSelectMenuBuil
 // SetMaxValues sets the maximum number of selections.
 func (b *RoleSelectMenuBuilder) SetMaxValues(maxValues int) *RoleSelectMenuBuilder {
 	b.selectMenu.MaxValues = maxValues
+	return b
+}
+
+// SetRequired sets whether the select menu is required in a modal.
+func (b *RoleSelectMenuBuilder) SetRequired(required bool) *RoleSelectMenuBuilder {
+	b.selectMenu.Required = &required
 	return b
 }
 
@@ -1947,6 +2201,12 @@ func (b *MentionableSelectMenuBuilder) SetMinValues(minValues *int) *Mentionable
 // SetMaxValues sets the maximum number of selections.
 func (b *MentionableSelectMenuBuilder) SetMaxValues(maxValues int) *MentionableSelectMenuBuilder {
 	b.selectMenu.MaxValues = maxValues
+	return b
+}
+
+// SetRequired sets whether the select menu is required in a modal.
+func (b *MentionableSelectMenuBuilder) SetRequired(required bool) *MentionableSelectMenuBuilder {
+	b.selectMenu.Required = &required
 	return b
 }
 
@@ -2033,6 +2293,12 @@ func (b *ChannelSelectMenuBuilder) SetMinValues(minValues *int) *ChannelSelectMe
 // SetMaxValues sets the maximum number of selections.
 func (b *ChannelSelectMenuBuilder) SetMaxValues(maxValues int) *ChannelSelectMenuBuilder {
 	b.selectMenu.MaxValues = maxValues
+	return b
+}
+
+// SetRequired sets whether the select menu is required in a modal.
+func (b *ChannelSelectMenuBuilder) SetRequired(required bool) *ChannelSelectMenuBuilder {
+	b.selectMenu.Required = &required
 	return b
 }
 
@@ -2438,15 +2704,9 @@ func (b *LabelBuilder) SetDescription(description string) *LabelBuilder {
 	return b
 }
 
-// SetComponents sets all components at once.
-func (b *LabelBuilder) SetComponents(components []LabelSubComponent) *LabelBuilder {
-	b.label.Components = components
-	return b
-}
-
-// AddComponent adds a single component.
-func (b *LabelBuilder) AddComponent(component LabelSubComponent) *LabelBuilder {
-	b.label.Components = append(b.label.Components, component)
+// SetComponent sets the child component wrapped by the label.
+func (b *LabelBuilder) SetComponent(component LabelSubComponent) *LabelBuilder {
+	b.label.Component = component
 	return b
 }
 
@@ -2454,11 +2714,264 @@ func (b *LabelBuilder) AddComponent(component LabelSubComponent) *LabelBuilder {
 func (b *LabelBuilder) Reset() {
 	b.label = LabelComponent{
 		ComponentFields: ComponentFields{Type: ComponentTypeLabel},
-		Components:      nil,
 	}
 }
 
 // Build returns the final LabelComponent.
 func (b *LabelBuilder) Build() *LabelComponent {
 	return &b.label
+}
+
+// FileUploadBuilder helps build a FileUploadComponent with chainable methods.
+type FileUploadBuilder struct {
+	fileUpload FileUploadComponent
+}
+
+// NewFileUploadBuilder creates a new FileUploadBuilder instance.
+func NewFileUploadBuilder() *FileUploadBuilder {
+	builder := &FileUploadBuilder{}
+	builder.fileUpload.Type = ComponentTypeFileUpload
+	return builder
+}
+
+// SetID sets the component ID.
+func (b *FileUploadBuilder) SetID(id int) *FileUploadBuilder {
+	b.fileUpload.ID = id
+	return b
+}
+
+// SetCustomID sets the custom ID.
+func (b *FileUploadBuilder) SetCustomID(customID string) *FileUploadBuilder {
+	b.fileUpload.CustomID = customID
+	return b
+}
+
+// SetMinValues sets the minimum number of uploaded files.
+func (b *FileUploadBuilder) SetMinValues(minValues int) *FileUploadBuilder {
+	b.fileUpload.MinValues = &minValues
+	return b
+}
+
+// SetMaxValues sets the maximum number of uploaded files.
+func (b *FileUploadBuilder) SetMaxValues(maxValues int) *FileUploadBuilder {
+	b.fileUpload.MaxValues = maxValues
+	return b
+}
+
+// SetRequired sets whether uploading files is required.
+func (b *FileUploadBuilder) SetRequired(required bool) *FileUploadBuilder {
+	b.fileUpload.Required = &required
+	return b
+}
+
+// Reset clears the builder state, allowing it to be reused.
+func (b *FileUploadBuilder) Reset() {
+	b.fileUpload = FileUploadComponent{
+		InteractiveComponentFields: InteractiveComponentFields{
+			ComponentFields: ComponentFields{Type: ComponentTypeFileUpload},
+		},
+	}
+}
+
+// Build returns the final FileUploadComponent.
+func (b *FileUploadBuilder) Build() *FileUploadComponent {
+	return &b.fileUpload
+}
+
+// RadioGroupBuilder helps build a RadioGroupComponent with chainable methods.
+type RadioGroupBuilder struct {
+	radioGroup RadioGroupComponent
+}
+
+// NewRadioGroupBuilder creates a new RadioGroupBuilder instance.
+func NewRadioGroupBuilder() *RadioGroupBuilder {
+	builder := &RadioGroupBuilder{}
+	builder.radioGroup.Type = ComponentTypeRadioGroup
+	return builder
+}
+
+// SetID sets the component ID.
+func (b *RadioGroupBuilder) SetID(id int) *RadioGroupBuilder {
+	b.radioGroup.ID = id
+	return b
+}
+
+// SetCustomID sets the custom ID.
+func (b *RadioGroupBuilder) SetCustomID(customID string) *RadioGroupBuilder {
+	b.radioGroup.CustomID = customID
+	return b
+}
+
+// SetOptions sets all radio options at once.
+func (b *RadioGroupBuilder) SetOptions(options []RadioGroupOption) *RadioGroupBuilder {
+	if len(options) > RadioGroupMaxOptions {
+		panic(
+			"RadioGroup can contain a maximum of " + strconv.Itoa(
+				RadioGroupMaxOptions,
+			) + " options, got " + strconv.Itoa(len(options)),
+		)
+	}
+	b.radioGroup.Options = options
+	return b
+}
+
+// AddOption adds a single radio option.
+func (b *RadioGroupBuilder) AddOption(option RadioGroupOption) *RadioGroupBuilder {
+	if len(b.radioGroup.Options) >= RadioGroupMaxOptions {
+		panic(
+			"RadioGroup can contain a maximum of " + strconv.Itoa(
+				RadioGroupMaxOptions,
+			) + " options",
+		)
+	}
+	b.radioGroup.Options = append(b.radioGroup.Options, option)
+	return b
+}
+
+// SetRequired sets whether a selection is required.
+func (b *RadioGroupBuilder) SetRequired(required bool) *RadioGroupBuilder {
+	b.radioGroup.Required = &required
+	return b
+}
+
+// Reset clears the builder state, allowing it to be reused.
+func (b *RadioGroupBuilder) Reset() {
+	b.radioGroup = RadioGroupComponent{
+		InteractiveComponentFields: InteractiveComponentFields{
+			ComponentFields: ComponentFields{Type: ComponentTypeRadioGroup},
+		},
+	}
+}
+
+// Build returns the final RadioGroupComponent.
+func (b *RadioGroupBuilder) Build() *RadioGroupComponent {
+	return &b.radioGroup
+}
+
+// CheckboxGroupBuilder helps build a CheckboxGroupComponent with chainable methods.
+type CheckboxGroupBuilder struct {
+	checkboxGroup CheckboxGroupComponent
+}
+
+// NewCheckboxGroupBuilder creates a new CheckboxGroupBuilder instance.
+func NewCheckboxGroupBuilder() *CheckboxGroupBuilder {
+	builder := &CheckboxGroupBuilder{}
+	builder.checkboxGroup.Type = ComponentTypeCheckboxGroup
+	return builder
+}
+
+// SetID sets the component ID.
+func (b *CheckboxGroupBuilder) SetID(id int) *CheckboxGroupBuilder {
+	b.checkboxGroup.ID = id
+	return b
+}
+
+// SetCustomID sets the custom ID.
+func (b *CheckboxGroupBuilder) SetCustomID(customID string) *CheckboxGroupBuilder {
+	b.checkboxGroup.CustomID = customID
+	return b
+}
+
+// SetOptions sets all checkbox options at once.
+func (b *CheckboxGroupBuilder) SetOptions(
+	options []CheckboxGroupOption,
+) *CheckboxGroupBuilder {
+	if len(options) > CheckboxGroupMaxOptions {
+		panic(
+			"CheckboxGroup can contain a maximum of " + strconv.Itoa(
+				CheckboxGroupMaxOptions,
+			) + " options, got " + strconv.Itoa(len(options)),
+		)
+	}
+	b.checkboxGroup.Options = options
+	return b
+}
+
+// AddOption adds a single checkbox option.
+func (b *CheckboxGroupBuilder) AddOption(option CheckboxGroupOption) *CheckboxGroupBuilder {
+	if len(b.checkboxGroup.Options) >= CheckboxGroupMaxOptions {
+		panic(
+			"CheckboxGroup can contain a maximum of " + strconv.Itoa(
+				CheckboxGroupMaxOptions,
+			) + " options",
+		)
+	}
+	b.checkboxGroup.Options = append(b.checkboxGroup.Options, option)
+	return b
+}
+
+// SetMinValues sets the minimum number of choices required.
+func (b *CheckboxGroupBuilder) SetMinValues(minValues int) *CheckboxGroupBuilder {
+	b.checkboxGroup.MinValues = &minValues
+	return b
+}
+
+// SetMaxValues sets the maximum number of choices allowed.
+func (b *CheckboxGroupBuilder) SetMaxValues(maxValues int) *CheckboxGroupBuilder {
+	b.checkboxGroup.MaxValues = maxValues
+	return b
+}
+
+// SetRequired sets whether selecting at least one choice is required.
+func (b *CheckboxGroupBuilder) SetRequired(required bool) *CheckboxGroupBuilder {
+	b.checkboxGroup.Required = &required
+	return b
+}
+
+// Reset clears the builder state, allowing it to be reused.
+func (b *CheckboxGroupBuilder) Reset() {
+	b.checkboxGroup = CheckboxGroupComponent{
+		InteractiveComponentFields: InteractiveComponentFields{
+			ComponentFields: ComponentFields{Type: ComponentTypeCheckboxGroup},
+		},
+	}
+}
+
+// Build returns the final CheckboxGroupComponent.
+func (b *CheckboxGroupBuilder) Build() *CheckboxGroupComponent {
+	return &b.checkboxGroup
+}
+
+// CheckboxBuilder helps build a CheckboxComponent with chainable methods.
+type CheckboxBuilder struct {
+	checkbox CheckboxComponent
+}
+
+// NewCheckboxBuilder creates a new CheckboxBuilder instance.
+func NewCheckboxBuilder() *CheckboxBuilder {
+	builder := &CheckboxBuilder{}
+	builder.checkbox.Type = ComponentTypeCheckbox
+	return builder
+}
+
+// SetID sets the component ID.
+func (b *CheckboxBuilder) SetID(id int) *CheckboxBuilder {
+	b.checkbox.ID = id
+	return b
+}
+
+// SetCustomID sets the custom ID.
+func (b *CheckboxBuilder) SetCustomID(customID string) *CheckboxBuilder {
+	b.checkbox.CustomID = customID
+	return b
+}
+
+// SetDefault sets whether the checkbox starts checked by default.
+func (b *CheckboxBuilder) SetDefault(defaultChecked bool) *CheckboxBuilder {
+	b.checkbox.Default = defaultChecked
+	return b
+}
+
+// Reset clears the builder state, allowing it to be reused.
+func (b *CheckboxBuilder) Reset() {
+	b.checkbox = CheckboxComponent{
+		InteractiveComponentFields: InteractiveComponentFields{
+			ComponentFields: ComponentFields{Type: ComponentTypeCheckbox},
+		},
+	}
+}
+
+// Build returns the final CheckboxComponent.
+func (b *CheckboxBuilder) Build() *CheckboxComponent {
+	return &b.checkbox
 }

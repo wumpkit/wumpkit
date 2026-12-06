@@ -110,7 +110,7 @@ channelMenu := wumpkit.NewChannelSelectMenuBuilder().
 
 ## Handling Selected Values
 
-When a user makes a selection, handle the `*wumpkit.ComponentInteraction` and inspect `in.Data.Values`:
+When a user makes a selection, handle `*wumpkit.ComponentInteraction` using the typed helpers on `in.Data`:
 
 ```go
 client.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCreateEvent) {
@@ -119,11 +119,27 @@ client.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCr
 		return
 	}
 
-	if in.Data.CustomID == "color_select" && len(in.Data.Values) > 0 {
-		picked := in.Data.Values[0]
-		_ = client.RespondMessage(ctx, in, "You selected: "+picked, wumpkit.RespondMessageOptions{
-			Ephemeral: true,
-		})
+	switch in.Data.CustomID {
+	case "color_select":
+		if picked, ok := in.Data.Value(); ok {
+			_ = client.RespondMessage(ctx, in, "You selected: "+picked, wumpkit.RespondMessageOptions{
+				Ephemeral: true,
+			})
+		}
+	case "assignee_select":
+		if users, ok := in.Data.Users(); ok {
+			log.Printf("Selected %d users", len(users))
+		}
+	case "role_select":
+		if roles, ok := in.Data.Roles(); ok {
+			log.Printf("Selected %d roles", len(roles))
+		}
+	case "target_channel":
+		if channels, ok := in.Data.Channels(); ok {
+			log.Printf("Selected %d channels", len(channels))
+		}
 	}
 })
 ```
+
+For `ComponentTypeMentionableSelect`, both `in.Data.Users()` (or `in.Data.Members()`) and `in.Data.Roles()` resolve the selected entities from `in.Data.Resolved`.

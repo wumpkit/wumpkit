@@ -136,10 +136,14 @@ case "info":
 
 ## Handling Autocomplete
 
-If an option has autocomplete enabled, Discord sends an interaction when the user types in the option input. Respond using `bot.RespondAutocomplete`:
+If an option has autocomplete enabled, Discord sends an `*wumpkit.AutoCompleteInteraction` when the user types in the option input. Use `auto.Data.Focused()` to inspect the option being typed (alongside `auto.Data.Subcommand()` and typed sibling lookups like `auto.Data.String(name)`), and respond using `bot.RespondAutocomplete`:
 
 ```go
 if auto, ok := event.Interaction.(*wumpkit.AutoCompleteInteraction); ok {
+	if focused := auto.Data.Focused(); focused != nil && focused.Name == "query" {
+		partial := focused.String()
+		log.Printf("Autocompleting query=%q", partial)
+	}
 	choices := []wumpkit.ApplicationCommandOptionChoice{
 		{Name: "First Suggestion", Value: "choice_1"},
 		{Name: "Second Suggestion", Value: "choice_2"},

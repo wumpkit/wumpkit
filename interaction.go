@@ -412,6 +412,37 @@ type MessageContextMenuCommandInteractionData struct {
 	TargetID Snowflake `json:"target_id"`
 }
 
+// TargetMessage returns the resolved Message targeted by this context menu command.
+func (d *MessageContextMenuCommandInteractionData) TargetMessage() (Message, bool) {
+	msg, ok := d.Resolved.Messages[d.TargetID]
+	return msg, ok
+}
+
+// TargetAuthor returns the author User of the targeted message.
+func (d *MessageContextMenuCommandInteractionData) TargetAuthor() (User, bool) {
+	msg, ok := d.TargetMessage()
+	if !ok {
+		return User{}, false
+	}
+	if u, found := d.Resolved.Users[msg.Author.ID]; found {
+		return u, true
+	}
+	if msg.Author.ID != 0 {
+		return msg.Author, true
+	}
+	return User{}, false
+}
+
+// TargetMember returns the partial guild member of the targeted message's author (if in a guild).
+func (d *MessageContextMenuCommandInteractionData) TargetMember() (PartialMember, bool) {
+	msg, ok := d.TargetMessage()
+	if !ok || msg.Author.ID == 0 {
+		return PartialMember{}, false
+	}
+	m, ok := d.Resolved.Members[msg.Author.ID]
+	return m, ok
+}
+
 // Reference: https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-object-application-command-data-structure
 type UserContextMenuCommandInteractionDataResolved struct {
 	// Users is a map of user IDs to User objects referenced by the command.
@@ -432,6 +463,19 @@ type UserContextMenuCommandInteractionData struct {
 
 	// TargetID is the id of the user targeted by the command.
 	TargetID Snowflake `json:"target_id"`
+}
+
+// TargetUser returns the resolved User targeted by this context menu command.
+func (d *UserContextMenuCommandInteractionData) TargetUser() (User, bool) {
+	u, ok := d.Resolved.Users[d.TargetID]
+	return u, ok
+}
+
+// TargetMember returns the resolved PartialMember targeted by this context menu command
+// (if invoked in a guild).
+func (d *UserContextMenuCommandInteractionData) TargetMember() (PartialMember, bool) {
+	m, ok := d.Resolved.Members[d.TargetID]
+	return m, ok
 }
 
 // InteractionFields holds fields common to all Discord interactions.
@@ -593,6 +637,46 @@ type ComponentInteractionData struct {
 	Resolved      ChatInputCommandResolvedInteractionData `json:"resolved,omitzero"`
 }
 
+// Value returns the first selected string value (useful for single-select menus).
+func (d *ComponentInteractionData) Value() (string, bool) {
+	if len(d.Values) == 0 {
+		return "", false
+	}
+	return d.Values[0], true
+}
+
+// Users returns the resolved User objects selected in a UserSelect or MentionableSelect component.
+func (d *ComponentInteractionData) Users() ([]User, bool) {
+	if !isUserEntitySelect(d.ComponentType) {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(d.Values, d.Resolved.Users), true
+}
+
+// Members returns the resolved PartialMember objects selected in a UserSelect or MentionableSelect component.
+func (d *ComponentInteractionData) Members() ([]PartialMember, bool) {
+	if !isUserEntitySelect(d.ComponentType) {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(d.Values, d.Resolved.Members), true
+}
+
+// Roles returns the resolved Role objects selected in a RoleSelect or MentionableSelect component.
+func (d *ComponentInteractionData) Roles() ([]Role, bool) {
+	if !isRoleEntitySelect(d.ComponentType) {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(d.Values, d.Resolved.Roles), true
+}
+
+// Channels returns the resolved PartialChannel objects selected in a ChannelSelect component.
+func (d *ComponentInteractionData) Channels() ([]PartialChannel, bool) {
+	if d.ComponentType != ComponentTypeChannelSelect {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(d.Values, d.Resolved.Channels), true
+}
+
 // ComponentInteraction represents an interaction triggered by a message component (button, select menu).
 //
 // Reference: https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-object
@@ -604,9 +688,32 @@ type ComponentInteraction struct {
 }
 
 // AutoCompleteInteractionData represents the data payload for autocomplete interactions.
+//
+// Reference: https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-object-application-command-data-structure
 type AutoCompleteInteractionData struct {
-	ApplicationCommandInteractionDataFields
-	Options []ChatInputInteractionCommandOption `json:"options"`
+	ChatInputCommandInteractionData
+}
+
+// Focused returns the option currently focused by the user for autocomplete,
+// searching top-level options, subcommands, and subcommand groups.
+func (d *AutoCompleteInteractionData) Focused() *ChatInputInteractionCommandOption {
+	return findFocusedChatInputOption(d.Options)
+}
+
+func findFocusedChatInputOption(
+	options []ChatInputInteractionCommandOption,
+) *ChatInputInteractionCommandOption {
+	for i := range options {
+		if options[i].Focused {
+			return &options[i]
+		}
+		if len(options[i].Options) > 0 {
+			if opt := findFocusedChatInputOption(options[i].Options); opt != nil {
+				return opt
+			}
+		}
+	}
+	return nil
 }
 
 // AutoCompleteInteraction represents an interaction triggered by an autocomplete event.
@@ -615,44 +722,213 @@ type AutoCompleteInteraction struct {
 	Data AutoCompleteInteractionData `json:"data"`
 }
 
-// ModalSubmitInteractionData represents the data payload for modal submit interactions.
-type ModalSubmitInteractionData struct {
-	CustomID   string                                  `json:"custom_id"`
-	Components []Component                             `json:"components"`
-	Resolved   ChatInputCommandResolvedInteractionData `json:"resolved,omitzero"`
+// ComponentInteractionResponse represents a component response payload inside
+// ModalSubmitInteractionData.
+//
+// Reference: https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-object-component-interaction-response-structures
+type ComponentInteractionResponse struct {
+	// Type is the component type.
+	Type ComponentType `json:"type"`
+
+	// ID is the unique identifier for the component within the modal.
+	ID int `json:"id"`
+
+	// CustomID is the developer-defined identifier for interactive components.
+	CustomID string `json:"custom_id,omitempty"`
+
+	// Value is the scalar value submitted for TextInput (string), RadioGroup (?string), or Checkbox (bool).
+	Value json.RawMessage `json:"value,omitempty"`
+
+	// Values holds option values or snowflake IDs submitted for SelectMenu, CheckboxGroup, or FileUpload.
+	Values []string `json:"values,omitempty"`
+
+	// Component is the child component response wrapped by a Label component.
+	Component *ComponentInteractionResponse `json:"component,omitempty"`
+
+	// Components holds child component responses wrapped by an ActionRow component.
+	Components []ComponentInteractionResponse `json:"components,omitempty"`
 }
 
-// unmarshal modal submit interaction data with concrete component types
-func (m *ModalSubmitInteractionData) UnmarshalJSON(data []byte) error {
-	type rawModalSubmitData struct {
-		CustomID   string                                  `json:"custom_id"`
-		Components []json.RawMessage                       `json:"components"`
-		Resolved   ChatInputCommandResolvedInteractionData `json:"resolved,omitzero"`
+// String decodes a scalar string value from a TextInput or RadioGroup response.
+func (r *ComponentInteractionResponse) String() (string, bool) {
+	if r == nil || (r.Type != ComponentTypeTextInput && r.Type != ComponentTypeRadioGroup) {
+		return "", false
 	}
-
-	var raw rawModalSubmitData
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
+	if len(r.Value) == 0 || bytes.Equal(r.Value, []byte("null")) {
+		return "", false
 	}
+	var s string
+	if err := json.Unmarshal(r.Value, &s); err != nil {
+		return "", false
+	}
+	return s, true
+}
 
-	m.CustomID = raw.CustomID
-	m.Resolved = raw.Resolved
+// Bool decodes the submitted boolean state from a Checkbox response.
+func (r *ComponentInteractionResponse) Bool() (bool, bool) {
+	if r == nil || r.Type != ComponentTypeCheckbox {
+		return false, false
+	}
+	if len(r.Value) == 0 || bytes.Equal(r.Value, []byte("null")) {
+		return false, false
+	}
+	var b bool
+	if err := json.Unmarshal(r.Value, &b); err != nil {
+		return false, false
+	}
+	return b, true
+}
 
-	if raw.Components != nil {
-		m.Components = make([]Component, 0, len(raw.Components))
-		for _, rawComp := range raw.Components {
-			if len(rawComp) == 0 || bytes.Equal(rawComp, []byte("null")) {
-				continue
+// ModalSubmitInteractionData represents the data payload for modal submit interactions.
+//
+// Reference: https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-object-modal-submit-data-structure
+type ModalSubmitInteractionData struct {
+	// CustomID is the custom ID provided for the modal.
+	CustomID string `json:"custom_id"`
+
+	// Components contains the component interaction responses submitted by the user.
+	Components []ComponentInteractionResponse `json:"components"`
+
+	// Resolved contains resolved entities from selected options or uploaded files.
+	Resolved ChatInputCommandResolvedInteractionData `json:"resolved,omitzero"`
+}
+
+func findModalResponse(
+	items []ComponentInteractionResponse,
+	match func(*ComponentInteractionResponse) bool,
+) *ComponentInteractionResponse {
+	for i := range items {
+		item := &items[i]
+		if match(item) {
+			return item
+		}
+		if item.Component != nil {
+			if match(item.Component) {
+				return item.Component
 			}
-			comp, err := UnmarshalComponent(rawComp)
-			if err != nil {
-				return err
+			if found := findModalResponse(item.Component.Components, match); found != nil {
+				return found
 			}
-			m.Components = append(m.Components, comp)
+		}
+		if found := findModalResponse(item.Components, match); found != nil {
+			return found
 		}
 	}
-
 	return nil
+}
+
+// Response returns the submitted component response matching customID (if present).
+func (m *ModalSubmitInteractionData) Response(customID string) *ComponentInteractionResponse {
+	if customID == "" {
+		return nil
+	}
+	return findModalResponse(m.Components, func(c *ComponentInteractionResponse) bool {
+		return c.CustomID == customID
+	})
+}
+
+// ResponseByID returns the submitted component response matching the numeric component id (if present).
+func (m *ModalSubmitInteractionData) ResponseByID(id int) *ComponentInteractionResponse {
+	return findModalResponse(m.Components, func(c *ComponentInteractionResponse) bool {
+		return c.ID == id
+	})
+}
+
+// String returns the submitted string value for a TextInput or RadioGroup component by custom_id.
+func (m *ModalSubmitInteractionData) String(customID string) (string, bool) {
+	return m.Response(customID).String()
+}
+
+// Values returns the submitted values for a CheckboxGroup, FileUpload, or SelectMenu by custom_id.
+func (m *ModalSubmitInteractionData) Values(customID string) ([]string, bool) {
+	c := m.Response(customID)
+	if c == nil {
+		return nil, false
+	}
+	switch c.Type {
+	case ComponentTypeCheckboxGroup,
+		ComponentTypeFileUpload,
+		ComponentTypeStringSelect,
+		ComponentTypeUserSelect,
+		ComponentTypeRoleSelect,
+		ComponentTypeMentionableSelect,
+		ComponentTypeChannelSelect:
+		return c.Values, true
+	default:
+		return nil, false
+	}
+}
+
+// Bool returns the submitted boolean state for a Checkbox component by custom_id.
+func (m *ModalSubmitInteractionData) Bool(customID string) (bool, bool) {
+	return m.Response(customID).Bool()
+}
+
+// Attachments returns the resolved uploaded Attachment objects for a FileUpload by custom_id.
+func (m *ModalSubmitInteractionData) Attachments(customID string) ([]Attachment, bool) {
+	c := m.Response(customID)
+	if c == nil || c.Type != ComponentTypeFileUpload {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(c.Values, m.Resolved.Attachments), true
+}
+
+// Users returns the resolved User objects selected in a modal UserSelect or MentionableSelect.
+func (m *ModalSubmitInteractionData) Users(customID string) ([]User, bool) {
+	c := m.Response(customID)
+	if c == nil || !isUserEntitySelect(c.Type) {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(c.Values, m.Resolved.Users), true
+}
+
+// Members returns the resolved PartialMember objects selected in a modal UserSelect or MentionableSelect.
+func (m *ModalSubmitInteractionData) Members(customID string) ([]PartialMember, bool) {
+	c := m.Response(customID)
+	if c == nil || !isUserEntitySelect(c.Type) {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(c.Values, m.Resolved.Members), true
+}
+
+// Roles returns the resolved Role objects selected in a modal RoleSelect or MentionableSelect.
+func (m *ModalSubmitInteractionData) Roles(customID string) ([]Role, bool) {
+	c := m.Response(customID)
+	if c == nil || !isRoleEntitySelect(c.Type) {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(c.Values, m.Resolved.Roles), true
+}
+
+// Channels returns the resolved PartialChannel objects selected in a modal ChannelSelect.
+func (m *ModalSubmitInteractionData) Channels(customID string) ([]PartialChannel, bool) {
+	c := m.Response(customID)
+	if c == nil || c.Type != ComponentTypeChannelSelect {
+		return nil, false
+	}
+	return resolveSnowflakeEntities(c.Values, m.Resolved.Channels), true
+}
+
+func isUserEntitySelect(t ComponentType) bool {
+	return t == ComponentTypeUserSelect || t == ComponentTypeMentionableSelect
+}
+
+func isRoleEntitySelect(t ComponentType) bool {
+	return t == ComponentTypeRoleSelect || t == ComponentTypeMentionableSelect
+}
+
+func resolveSnowflakeEntities[T any](values []string, resolved map[Snowflake]T) []T {
+	out := make([]T, 0, len(values))
+	for _, rawID := range values {
+		id, err := ParseSnowflake(rawID)
+		if err != nil {
+			continue
+		}
+		if entity, found := resolved[id]; found {
+			out = append(out, entity)
+		}
+	}
+	return out
 }
 
 // ModalSubmitInteraction represents an interaction triggered by a modal submission.
@@ -787,93 +1063,44 @@ func UnmarshalInteraction(buf []byte) (Interaction, error) {
 func hydrateInteractionMembers(in Interaction) {
 	switch it := in.(type) {
 	case *ChatInputCommandInteraction:
-		if it.Member != nil {
-			if it.GuildID != 0 {
-				it.Member.GuildID = it.GuildID
-			}
-			if it.Member.User.ID != 0 {
-				it.Member.ID = it.Member.User.ID
-			}
-		}
-		for id, m := range it.Data.Resolved.Members {
-			m.ID = id
-			if it.GuildID != 0 {
-				m.GuildID = it.GuildID
-			}
-			it.Data.Resolved.Members[id] = m
-		}
+		hydrateInteractionMember(it.GuildID, it.Member)
+		hydrateResolvedMembers(it.GuildID, it.Data.Resolved.Members)
 	case *UserContextMenuCommandInteraction:
-		if it.Member != nil {
-			if it.GuildID != 0 {
-				it.Member.GuildID = it.GuildID
-			}
-			if it.Member.User.ID != 0 {
-				it.Member.ID = it.Member.User.ID
-			}
-		}
-		for id, m := range it.Data.Resolved.Members {
-			m.ID = id
-			if it.GuildID != 0 {
-				m.GuildID = it.GuildID
-			}
-			it.Data.Resolved.Members[id] = m
-		}
+		hydrateInteractionMember(it.GuildID, it.Member)
+		hydrateResolvedMembers(it.GuildID, it.Data.Resolved.Members)
 	case *MessageContextMenuCommandInteraction:
-		if it.Member != nil {
-			if it.GuildID != 0 {
-				it.Member.GuildID = it.GuildID
-			}
-			if it.Member.User.ID != 0 {
-				it.Member.ID = it.Member.User.ID
-			}
-		}
-		for id, m := range it.Data.Resolved.Members {
-			m.ID = id
-			if it.GuildID != 0 {
-				m.GuildID = it.GuildID
-			}
-			it.Data.Resolved.Members[id] = m
-		}
+		hydrateInteractionMember(it.GuildID, it.Member)
+		hydrateResolvedMembers(it.GuildID, it.Data.Resolved.Members)
 	case *ComponentInteraction:
-		if it.Member != nil {
-			if it.GuildID != 0 {
-				it.Member.GuildID = it.GuildID
-			}
-			if it.Member.User.ID != 0 {
-				it.Member.ID = it.Member.User.ID
-			}
-		}
-		for id, m := range it.Data.Resolved.Members {
-			m.ID = id
-			if it.GuildID != 0 {
-				m.GuildID = it.GuildID
-			}
-			it.Data.Resolved.Members[id] = m
-		}
+		hydrateInteractionMember(it.GuildID, it.Member)
+		hydrateResolvedMembers(it.GuildID, it.Data.Resolved.Members)
 	case *AutoCompleteInteraction:
-		if it.Member != nil {
-			if it.GuildID != 0 {
-				it.Member.GuildID = it.GuildID
-			}
-			if it.Member.User.ID != 0 {
-				it.Member.ID = it.Member.User.ID
-			}
-		}
+		hydrateInteractionMember(it.GuildID, it.Member)
+		hydrateResolvedMembers(it.GuildID, it.Data.Resolved.Members)
 	case *ModalSubmitInteraction:
-		if it.Member != nil {
-			if it.GuildID != 0 {
-				it.Member.GuildID = it.GuildID
-			}
-			if it.Member.User.ID != 0 {
-				it.Member.ID = it.Member.User.ID
-			}
+		hydrateInteractionMember(it.GuildID, it.Member)
+		hydrateResolvedMembers(it.GuildID, it.Data.Resolved.Members)
+	}
+}
+
+func hydrateInteractionMember(guildID Snowflake, member *InteractionMember) {
+	if member == nil {
+		return
+	}
+	if guildID != 0 {
+		member.GuildID = guildID
+	}
+	if member.User.ID != 0 {
+		member.ID = member.User.ID
+	}
+}
+
+func hydrateResolvedMembers(guildID Snowflake, members map[Snowflake]PartialMember) {
+	for id, m := range members {
+		m.ID = id
+		if guildID != 0 {
+			m.GuildID = guildID
 		}
-		for id, m := range it.Data.Resolved.Members {
-			m.ID = id
-			if it.GuildID != 0 {
-				m.GuildID = it.GuildID
-			}
-			it.Data.Resolved.Members[id] = m
-		}
+		members[id] = m
 	}
 }

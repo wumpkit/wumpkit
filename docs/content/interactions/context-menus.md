@@ -56,10 +56,12 @@ client.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCr
 	switch in := event.Interaction.(type) {
 	case *wumpkit.UserContextMenuCommandInteraction:
 		if in.Data.Name == "User Profile" {
-			targetID := in.Data.TargetID
-			targetUser := in.Data.Resolved.Users[targetID]
+			targetUser, ok := in.Data.TargetUser()
+			if !ok {
+				return
+			}
 
-			msg := fmt.Sprintf("Selected User: %s (ID: %s)", targetUser.Username, targetID)
+			msg := fmt.Sprintf("Selected User: %s (ID: %s)", targetUser.Username, targetUser.ID)
 			_ = client.RespondMessage(ctx, in, msg, wumpkit.RespondMessageOptions{
 				Ephemeral: true,
 			})
@@ -68,6 +70,8 @@ client.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCr
 })
 ```
 
+`in.Data.TargetMember()` also returns the resolved `PartialMember` when the command is invoked in a guild.
+
 ## Handling Message Commands
 
 When someone runs a message context menu command, cast the event to `*wumpkit.MessageContextMenuCommandInteraction`:
@@ -75,8 +79,10 @@ When someone runs a message context menu command, cast the event to `*wumpkit.Me
 ```go
 case *wumpkit.MessageContextMenuCommandInteraction:
 	if in.Data.Name == "Report Message" {
-		targetID := in.Data.TargetID
-		targetMsg := in.Data.Resolved.Messages[targetID]
+		targetMsg, ok := in.Data.TargetMessage()
+		if !ok {
+			return
+		}
 
 		_ = client.RespondMessage(ctx, in, "Thank you. This message has been flagged for moderator review.", wumpkit.RespondMessageOptions{
 			Ephemeral: true,
@@ -85,3 +91,5 @@ case *wumpkit.MessageContextMenuCommandInteraction:
 		log.Printf("Reported message content: %s (Author: %s)", targetMsg.Content, targetMsg.Author.Username)
 	}
 ```
+
+Use `in.Data.TargetAuthor()` and `in.Data.TargetMember()` to inspect the targeted message author cleanly without indexing `Resolved` maps directly.

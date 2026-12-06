@@ -54,7 +54,7 @@ func checkCachedData(ctx context.Context, client *wumpkit.Client, guildID, chann
 }
 ```
 
-Wait: notice `GetChannel` returns the `wumpkit.Channel` interface, so you type-assert `wumpkit.NamedChannel` (or `*wumpkit.TextChannel`) to read the name. See [Interfaces & Type Switches](../../core-concepts/interfaces-and-types/) for all channel types.
+Wait: notice `GetChannel` returns the `wumpkit.Channel` interface, so you type-assert `wumpkit.NamedChannel` (or `*wumpkit.TextChannel`) to read the name. See [Interfaces & Dynamic Types](../../core-concepts/interfaces-and-types/#channels) for all channel types.
 
 ## Message Ring Buffer (`MaxMessagesPerChannel`)
 

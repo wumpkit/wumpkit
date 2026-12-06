@@ -5,15 +5,17 @@ weight: 1
 
 # Interfaces & Dynamic Types
 
-Discord's API sends several fields whose shape depends on a `type` or `key` field at runtime. This page groups every interface, `any` field, `json.RawMessage` field, unchecked decoder (`*TypeMismatchError`), and limit panic in Wumpkit **by feature** so you can jump straight to what you are using.
+Discord sends a lot of different things under the same JSON field and uses a `type` or `key` number to tell them apart. In Go, Wumpkit turns those into interfaces, concrete pointer types, `any` fields, or raw JSON.
+
+This page lists all of them by topic so you can quickly see what type to check and how to get your data out.
 
 ## Jump to a Section
 
-* [Channels](#channels): `Channel`, `GuildChannel`, sub-interfaces, concrete types, and `UnknownChannel.Raw`
-* [Interactions](#interactions): `Interaction` concrete types and `InteractionCallbackData`
-* [Slash Command Options](#slash-command-options): `opt.Value`, `opt.String()`/`Int()`/`Float()`/`Bool()`/`Snowflake()`, `*TypeMismatchError`, and dispatcher panics
-* [Application Commands and Schemas](#application-commands-and-schemas): `ApplicationCommand`, `ApplicationCommandOption`, and choice `Value`
-* [Components](#components): `Component`, `LayoutComponent`, sub-interfaces, `UnknownComponent.Raw`, and builder limits
+* [Channels](#channels): `Channel`, `GuildChannel`, smaller channel interfaces, pointer types, and `UnknownChannel.Raw`
+* [Interactions](#interactions): the 7 interaction types and `in.Data` helpers
+* [Slash Command Options](#slash-command-options): `opt.Value`, `opt.String()`/`Int()`/`Float()`/`Bool()`/`Snowflake()`, and `*TypeMismatchError`
+* [Application Commands and Options](#application-commands-and-options): `ApplicationCommand`, `ApplicationCommandOption`, and choice `Value`
+* [Components](#components): messages vs. modals, interactive vs. layout, `IsMessageComponent()`/`IsModalComponent()`, and builder limits
 * [Audit Logs](#audit-logs): `AuditLogChange.OldValue`/`NewValue` (`any`), `AuditLog.Threads`, and `AuditLog.ApplicationCommands`
 * [REST, Messages, and Gateway](#rest-messages-and-gateway): `DiscordRestError.Errors`, `Nonce`, raw payloads, `Shard.Send`, and `EmbedBuilder` limits
 
@@ -21,21 +23,21 @@ Discord's API sends several fields whose shape depends on a `type` or `key` fiel
 
 ## Channels
 
-**Where you see it:** `client.Channel`, `client.GetChannel`, `client.FetchChannel`, `ChannelCreateEvent`, `ChannelUpdateEvent`, `ChannelDeleteEvent`, and `AuditLog.Threads` return `wumpkit.Channel`. Guild endpoints (`CreateChannel`, `ModifyGuildChannel`, `FetchGuildChannels`) return `wumpkit.GuildChannel`.
+**Where you see it:** `client.Channel`, `client.GetChannel`, `client.FetchChannel`, channel events (`ChannelCreateEvent`, `ChannelUpdateEvent`, `ChannelDeleteEvent`), and `AuditLog.Threads` return `wumpkit.Channel`. Server channel helpers (`CreateChannel`, `ModifyGuildChannel`, `FetchGuildChannels`) return `wumpkit.GuildChannel`.
 
-### 1. Using `Channel` Directly
+### 1. Just need the ID or type?
 
-If you only need the ID, channel type, creation time, or `<#id>` mention string, you can use `wumpkit.Channel` as-is with no type assertion (`GetID()`, `GetType()`, `CreatedAt()`, `Mention()`, `String()`).
+If you only want the ID, channel type, creation time, or `<#id>` mention text, use `wumpkit.Channel` as-is (`GetID()`, `GetType()`, `CreatedAt()`, `Mention()`, `String()`).
 
-### 2. Using Capability Sub-Interfaces
+### 2. Need common fields like name or bitrate?
 
-If you need fields shared across multiple channel types (like a name, guild ID, or bitrate) without switching on every struct, check one of Wumpkit's capability interfaces (interface assertions have no `*`):
+Small interfaces let you grab shared fields across different channel types without switching on every struct. Because these are interfaces, do not put a `*` in the type check:
 
-| Interface | Methods Provided | Implementing Concrete Types |
+| Interface | Methods Provided | Channel Types |
 | :--- | :--- | :--- |
 | `NamedChannel` | `GetName() string` | Category, Text, Voice, Announcement, Stage, Forum, Media, Thread |
 | `MessageChannel` | `GetLastMessageID() Snowflake` | Text, Voice, Announcement, Stage, Forum, Media, Thread, DM, GroupDM |
-| `GuildChannel` | `GetGuildID()`, `GetName()`, `GetPermissionOverwrites()`, `GetFlags()`, `JumpURL()`, `PermissionsFor(...)` | Category, Text, Voice, Announcement, Stage, Forum, Media, Thread |
+| `GuildChannel` | `GetGuildID()`, `GetName()`, `GetPermissionOverwrites()`, `GetFlags()`, `IsObfuscated()`, `JumpURL()`, `PermissionsFor(...)` | Category, Text, Voice, Announcement, Stage, Forum, Media, Thread |
 | `GuildMessageChannel` | `GuildChannel` + `MessageChannel` + `GetRateLimitPerUser()` | Text, Voice, Announcement, Stage, Forum, Media, Thread |
 | `PositionedChannel` | `GetPosition() int` | Category, Text, Voice, Announcement, Stage, Forum, Media |
 | `CategorizedChannel` | `GetParentID() Snowflake` | Text, Voice, Announcement, Stage, Forum, Media, Thread |
@@ -47,9 +49,9 @@ if guildCh, ok := ch.(wumpkit.GuildChannel); ok {
 }
 ```
 
-### 3. Switching on Concrete Channel Types (`*Type`)
+### 3. Need fields from one exact channel type?
 
-Wumpkit unmarshals channel JSON into struct pointers (`*TextChannel`, `*VoiceChannel`, etc.) stored inside `Channel`. When you need type-specific struct fields (`Topic`, `Bitrate`, `AvailableTags`, `Recipients`), switch on the concrete pointer types:
+If you need fields like a text channel's `Topic` or a voice channel's `Bitrate`, switch on the pointer type (`*Type`):
 
 ```go
 switch c := ch.(type) {
@@ -76,7 +78,7 @@ case *wumpkit.GroupDMChannel:
 case *wumpkit.DirectoryChannel:
 	log.Printf("Directory #%s", c.Name)
 case *wumpkit.UnknownChannel:
-	// Unrecognized future channel type; original JSON bytes kept in c.Raw (json.RawMessage)
+	// Future channel type that Wumpkit does not know yet; raw JSON stays in c.Raw
 	log.Printf("Unknown channel type %d (id=%s)", c.Type, c.ID)
 }
 ```
@@ -87,22 +89,32 @@ case *wumpkit.UnknownChannel:
 
 **Where you see it:** `InteractionCreateEvent.Interaction` and `UnmarshalInteraction` return `wumpkit.Interaction` (`GetID()`, `GetType()`, `GetApplicationID()`, `GetToken()`).
 
-Switch on the concrete pointer type for the interaction kind you are handling:
+Discord sends slash commands, right-click menus, button clicks, autocomplete, and modal forms inside one shared interaction payload. Instead of making you check dozens of optional fields on one huge struct, Wumpkit reads `type` and `data.type` and gives you 7 separate types in `OnInteractionCreate`.
+
+Each type gives you simple methods on `in.Data` to read what the user sent:
 
 ```go
 bot.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCreateEvent) {
 	switch in := event.Interaction.(type) {
 	case *wumpkit.ChatInputCommandInteraction:
+		// Slash commands: in.Data.String(name), Int, Float, Bool, User, Member, Role, Channel, Attachment
 		_ = in.Data.Name
 	case *wumpkit.UserContextMenuCommandInteraction:
-		_ = in.Data.TargetID
+		// Right-click user menu: in.Data.TargetUser(), in.Data.TargetMember()
+		user, _ := in.Data.TargetUser()
+		_ = user
 	case *wumpkit.MessageContextMenuCommandInteraction:
-		_ = in.Data.TargetID
+		// Right-click message menu: in.Data.TargetMessage(), in.Data.TargetAuthor(), in.Data.TargetMember()
+		msg, _ := in.Data.TargetMessage()
+		_ = msg
 	case *wumpkit.ComponentInteraction:
+		// Message buttons and select menus: in.Data.Value(), Users(), Members(), Roles(), Channels()
 		_ = in.Data.CustomID
-	case *wumpkit.AutoCompleteInteraction: // note the capital C
-		_ = in.Data.Options
+	case *wumpkit.AutoCompleteInteraction:
+		// Typing suggestions: in.Data.Focused() plus all ChatInput option helpers
+		_ = in.Data.Focused()
 	case *wumpkit.ModalSubmitInteraction:
+		// Modal forms: in.Data.String(id), Values(id), Bool(id), Attachments(id), Users(id), Roles(id), Channels(id)
 		_ = in.Data.CustomID
 	case *wumpkit.PingInteraction:
 		// HTTP verification ping
@@ -110,19 +122,21 @@ bot.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCreat
 })
 ```
 
-**Other dynamic fields on interaction responses:**
-- `InteractionCallbackData.Data` (`any`) when constructing raw callback payloads manually.
+**Other `any` fields on interaction responses:**
+- `InteractionCallbackData.Data` (`any`) when building raw callback payloads by hand.
 - `InteractionCallbackResource.Activity` (`any`) on interaction response resources.
 
 ---
 
 ## Slash Command Options
 
-**Where you see it:** `ChatInputInteractionCommandOption.Value` holds `json.RawMessage` so different option kinds can share one struct. (For normal option reading via `in.Data.String`, `in.Data.Int`, `in.Data.User`, etc., see [Slash Commands](../../interactions/slash-commands/).)
+**Where you see it:** `ChatInputInteractionCommandOption.Value` stores `json.RawMessage` because an option can hold text, an integer, a decimal, a boolean, or an ID.
 
-### Direct Option Decoders (`*TypeMismatchError`)
+For normal commands, use the safe helpers on `in.Data` (`String`, `Int`, `Float`, `Bool`, `User`, `Member`, `Role`, `Channel`, `Attachment`) covered in [Slash Commands](../../interactions/slash-commands/).
 
-Calling the direct getters on `*wumpkit.ChatInputInteractionCommandOption` unmarshals `o.Value` (`json.RawMessage`) into the requested Go type and **panics with `*wumpkit.TypeMismatchError`** if the JSON cannot be decoded into that type:
+### Reading raw options directly
+
+If you grab an option with `in.Data.Option(name)`, you can decode its value directly. Calling the wrong getter for that option's type **panics with `*wumpkit.TypeMismatchError`**:
 
 - `opt.String() string`
 - `opt.Int() int`
@@ -132,32 +146,28 @@ Calling the direct getters on `*wumpkit.ChatInputInteractionCommandOption` unmar
 
 ```go
 if opt := in.Data.Option("amount"); opt != nil {
-	// Panics with *wumpkit.TypeMismatchError if "amount" was registered as a string option
+	// Panics with *wumpkit.TypeMismatchError if "amount" was registered as text instead of an int
 	n := opt.Int()
 	_ = n
 }
 ```
 
-Note one nuance on `ChatInputCommandInteractionData` helpers: `in.Data.String`, `in.Data.Int`, `in.Data.Float`, and `in.Data.Bool` check `opt.Type` before decoding and return `(zero, false)` on mismatch, whereas `in.Data.User`, `in.Data.Member`, `in.Data.Role`, `in.Data.Channel`, and `in.Data.Attachment` call `opt.Snowflake()` directly without checking `opt.Type` first (so passing a non-snowflake option name to them will panic with `*TypeMismatchError`).
+One small thing to watch out for: `in.Data.String`, `in.Data.Int`, `in.Data.Float`, and `in.Data.Bool` check the option type first and safely return `false` if it does not match. The ID helpers (`User`, `Member`, `Role`, `Channel`, `Attachment`) assume you asked for an ID option and call `opt.Snowflake()` directly, so passing a text option name to `in.Data.User` will panic.
 
-### Dispatcher Panic Behavior
-
-Every event handler runs inside a `recover()` wrapper. Normal runtime panics inside your handlers are caught and logged with a stack trace so the bot process keeps running.
-
-`*wumpkit.TypeMismatchError` is the intentional exception: the dispatcher re-panics it instead of swallowing it, because calling an incompatible getter indicates a mismatch between your command definition and your handler code.
+Wumpkit does not catch panics inside event handlers, so a panic will crash your bot with a stack trace unless you wrap your own handler with `recover()`. See [Listening to Events](../../gateway/events/#handling-panics-yourself) if you want an example wrapper.
 
 ---
 
-## Application Commands and Schemas
+## Application Commands and Options
 
 **Where you see it:**
-- `BulkOverwriteGlobalApplicationCommands` / `BulkOverwriteGuildApplicationCommands` take `[]wumpkit.ApplicationCommand` (`NewSlashCommandBuilder`, `NewUserCommandBuilder`, `NewMessageCommandBuilder` all return concrete pointers implementing `ApplicationCommand`).
+- `BulkOverwriteGlobalApplicationCommands` / `BulkOverwriteGuildApplicationCommands` take `[]wumpkit.ApplicationCommand` (`NewSlashCommandBuilder`, `NewUserCommandBuilder`, and `NewMessageCommandBuilder` all return types that satisfy `ApplicationCommand`).
 - REST getters (`FetchGlobalApplicationCommands`, `FetchGuildApplicationCommands`, `CreateGlobalApplicationCommand`, etc.) and `AuditLog.ApplicationCommands` return `wumpkit.ApplicationCommand`.
 - `ChatInputCommand.Options` and `ApplicationCommandOptionSubCommand.Options` are `[]wumpkit.ApplicationCommandOption` (`GetType()`, `GetName()`, `GetDescription()`).
 
 ### Switching on `ApplicationCommand`
 
-Concrete pointer types implementing `wumpkit.ApplicationCommand`:
+Pointer types implementing `wumpkit.ApplicationCommand`:
 - `*wumpkit.ChatInputCommand`
 - `*wumpkit.ApplicationUserCommand`
 - `*wumpkit.ApplicationMessageCommand`
@@ -165,7 +175,7 @@ Concrete pointer types implementing `wumpkit.ApplicationCommand`:
 
 ### Switching on `ApplicationCommandOption`
 
-Concrete pointer types implementing `wumpkit.ApplicationCommandOption`:
+Pointer types implementing `wumpkit.ApplicationCommandOption`:
 - `*wumpkit.ApplicationCommandOptionSubCommand` (used for both subcommands and subcommand groups)
 - `*wumpkit.ApplicationCommandOptionString`
 - `*wumpkit.ApplicationCommandOptionInteger`
@@ -192,29 +202,39 @@ if chatCmd, ok := cmd.(*wumpkit.ChatInputCommand); ok {
 }
 ```
 
-**Other dynamic fields on commands:**
-- `ApplicationCommandOptionChoice.Value` (`any`): Autocomplete choices accept `string`, `int`, or `float64`.
+**Other `any` fields on commands:**
+- `ApplicationCommandOptionChoice.Value` (`any`): Autocomplete choices take `string`, `int`, or `float64`.
 
 ---
 
 ## Components
 
-**Where you see it:**
+Discord uses components in two places: on **messages** and inside **modals**.
+
+1. **On Messages** (`CreateMessageOptions.Components` takes `[]wumpkit.LayoutComponent`):
+   - **Interactive** (users can click or pick items, firing `*wumpkit.ComponentInteraction`): `*ButtonComponent` (except Link and Premium buttons) and all 5 Select Menus (`*StringSelectMenuComponent`, `*UserSelectMenuComponent`, `*RoleSelectMenuComponent`, `*MentionableSelectMenuComponent`, `*ChannelSelectMenuComponent`). Put them inside an `ActionRowComponent`, or put a button as the accessory on a `SectionComponent`.
+   - **Non-interactive** (display and layout only): `*ActionRowComponent`, `*ContainerComponent`, `*SectionComponent`, `*TextDisplayComponent`, `*ThumbnailComponent`, `*MediaGalleryComponent`, `*FileComponent`, `*SeparatorComponent`.
+2. **Inside Modals** (`InteractionCallbackDataModal.Components` takes `[]wumpkit.Component`, up to 5 items):
+   - **Interactive inputs** (wrap each one in a `*LabelComponent`, submitted as `*wumpkit.ModalSubmitInteraction`): `*TextInputComponent`, `*FileUploadComponent`, `*RadioGroupComponent`, `*CheckboxGroupComponent`, `*CheckboxComponent`, and all 5 Select Menus.
+   - **Non-interactive**: `*LabelComponent`, `*TextDisplayComponent`, and legacy `*ActionRowComponent` (only for old text-input modals).
+
+**Where interfaces appear on components:**
 - `Message.Components`: `[]wumpkit.LayoutComponent`
-- `ModalSubmitInteraction.Data.Components`: `[]wumpkit.Component`
-- Child fields on container components:
+- Nested child fields:
   - `ActionRowComponent.Components` (`[]wumpkit.InteractiveComponent`)
   - `SectionComponent.Components` (`[]wumpkit.SectionSubComponent`) and `Accessory` (`wumpkit.SectionAccessoryComponent`)
   - `ContainerComponent.Components` (`[]wumpkit.ContainerSubComponent`)
-  - `LabelComponent.Components` (`[]wumpkit.LabelSubComponent`)
+  - `LabelComponent.Component` (`wumpkit.LabelSubComponent`)
 
-### Concrete Component Types
+**About modal submissions:** When a user submits a modal, `modal.Data.Components` does not hold UI definition structs. It holds `[]wumpkit.ComponentInteractionResponse` objects containing the values the user entered (`Value`, `Values`, or nested `Component`). Use `modal.Data.String(id)`, `Values(id)`, `Bool(id)`, `Attachments(id)`, `Users(id)`, `Roles(id)`, `Channels(id)`, or `Response(id)` to read them.
 
-All components implement `wumpkit.Component` (`GetID()`, `GetType()`), and interactive controls also implement `wumpkit.InteractiveComponent` (`GetCustomID()`):
+### Component Types and Context Checks
+
+Every component implements `wumpkit.Component` (`GetID()`, `GetType()`). You can call `comp.GetType().IsMessageComponent()` or `comp.GetType().IsModalComponent()` to check where a component can go. Interactive components also implement `wumpkit.InteractiveComponent` (`GetCustomID()`).
 
 - **Layout & V2**: `*ActionRowComponent`, `*LabelComponent`, `*ContainerComponent`, `*SectionComponent`, `*TextDisplayComponent`, `*ThumbnailComponent`, `*MediaGalleryComponent`, `*FileComponent`, `*SeparatorComponent`
-- **Interactive**: `*ButtonComponent`, `*StringSelectMenuComponent`, `*UserSelectMenuComponent`, `*RoleSelectMenuComponent`, `*MentionableSelectMenuComponent`, `*ChannelSelectMenuComponent`, `*TextInputComponent`
-- **Fallback**: `*UnknownComponent` (preserves raw JSON bytes in `Raw json.RawMessage` if Discord adds a new component type)
+- **Interactive**: `*ButtonComponent`, `*StringSelectMenuComponent`, `*UserSelectMenuComponent`, `*RoleSelectMenuComponent`, `*MentionableSelectMenuComponent`, `*ChannelSelectMenuComponent`, `*TextInputComponent`, `*FileUploadComponent`, `*RadioGroupComponent`, `*CheckboxGroupComponent`, `*CheckboxComponent`
+- **Fallback**: `*UnknownComponent` (keeps the raw JSON in `Raw json.RawMessage` if Discord adds a new component type)
 
 ```go
 for _, top := range msg.Components {
@@ -233,28 +253,30 @@ for _, top := range msg.Components {
 }
 ```
 
-### Component Builder Panics
+### Component Builder Limits
 
-These component builders panic immediately when you exceed Discord's item count bounds:
+These builders panic right away if you add more items than Discord allows:
 - `ActionRowBuilder`: `SetComponent` / `AddComponent` (> 5 components)
 - `StringSelectMenuBuilder`: `SetOptions` / `AddOption` (> 25 options)
 - `SectionBuilder`: `SetComponents` (< 1 or > 3 components), `AddComponent` (> 3 components)
 - `MediaGalleryBuilder`: `SetItems` (< 1 or > 10 items), `AddItem` (> 10 items)
+- `RadioGroupBuilder`: `SetOptions` / `AddOption` (> 10 options)
+- `CheckboxGroupBuilder`: `SetOptions` / `AddOption` (> 10 options)
 
 ---
 
 ## Audit Logs
 
 **Where you see it:**
-- `AuditLogChange.OldValue` and `NewValue` have Go type `any`, keyed by `AuditLogChange.Key` (`wumpkit.AuditLogChangeKey`).
+- `AuditLogChange.OldValue` and `NewValue` have type `any`, depending on `AuditLogChange.Key` (`wumpkit.AuditLogChangeKey`).
 - `AuditLog.Threads` is `[]wumpkit.Channel`.
 - `AuditLog.ApplicationCommands` is `[]wumpkit.ApplicationCommand`.
 
-Because `encoding/json` decodes JSON directly into `OldValue` and `NewValue` (`any`):
-- Numbers always decode as `float64` (never `int`).
-- Strings, Snowflakes, hashes, permission bitfield strings, and timestamps decode as `string`.
-- Booleans decode as `bool`.
-- Arrays decode as `[]any`, objects as `map[string]any`, and added or cleared sides are `nil`.
+Go's JSON decoder turns `any` values into these types:
+- Numbers always become `float64` (never `int`).
+- Text, IDs (Snowflakes), icon hashes, permission bitfields, and timestamps become `string`.
+- `true` and `false` become `bool`.
+- Lists become `[]any`, nested objects become `map[string]any`, and empty sides are `nil`.
 
 ### Complete `AuditLogChange.Key` Values & `OldValue` / `NewValue` Types
 
@@ -365,10 +387,10 @@ For fetching and filtering audit log entries, see [Audit Logs](../../guilds/audi
 
 ## REST, Messages, and Gateway
 
-Remaining `any`, `json.RawMessage`, and builder panic places in the library:
+A few other places use `any`, `json.RawMessage`, or size limits:
 
-- **`DiscordRestError.Errors` (`map[string]any`)**: Holds Discord's nested field-level validation error object from HTTP 400 responses.
-- **`CreateMessageOptions.Nonce` (`any`)**: Discord accepts an `int` or a `string` (up to 25 characters) to correlate sent messages.
-- **`GatewayPayload.D` (`json.RawMessage`) & `WebhookEventBody.Data` (`json.RawMessage`)**: Raw Gateway event data and incoming Webhook event JSON before event unmarshaling.
-- **`Shard.Send(op int, data any)` & `ShardManager.Send(op int, data any)`**: Sends arbitrary Gateway payloads when no helper method exists.
-- **`EmbedBuilder` limit panics**: `SetTitle` (> 256 chars), `SetDescription` (> 4096 chars), `SetFooter` (> 2048 chars), `SetAuthor` (> 256 chars), `AddField` / `AddBlankField` / `SetFields` (> 25 fields, field name > 256 chars, field value > 1024 chars).
+- **`DiscordRestError.Errors` (`map[string]any`)**: Holds Discord's field-by-field error details when an HTTP 400 request fails.
+- **`CreateMessageOptions.Nonce` (`any`)**: Takes an `int` or a `string` (up to 25 chars) if you want to tag a sent message with your own ID.
+- **`GatewayPayload.D` and `WebhookEventBody.Data` (`json.RawMessage`)**: Raw event JSON before Wumpkit decodes it into an event struct.
+- **`Shard.Send(op int, data any)` and `ShardManager.Send(op int, data any)`**: Lets you send a custom Gateway payload directly.
+- **`EmbedBuilder` limit panics**: `SetTitle` (> 256 chars), `SetDescription` (> 4096 chars), `SetFooter` (> 2048 chars), `SetAuthor` (> 256 chars), and `AddField` / `AddBlankField` / `SetFields` (> 25 fields, name > 256 chars, or value > 1024 chars).

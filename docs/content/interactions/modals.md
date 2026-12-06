@@ -53,12 +53,12 @@ func showFeedbackModal(ctx context.Context, client *wumpkit.Client, in wumpkit.I
 
 	subjectField := wumpkit.NewLabelBuilder().
 		SetLabel("Subject").
-		AddComponent(subjectInput).
+		SetComponent(subjectInput).
 		Build()
 
 	detailsField := wumpkit.NewLabelBuilder().
 		SetLabel("Details").
-		AddComponent(detailsInput).
+		SetComponent(detailsInput).
 		Build()
 
 	_, err := client.CreateInteractionResponse(ctx, in.GetID(), in.GetToken(), wumpkit.CreateInteractionResponseOptions{
@@ -75,9 +75,20 @@ func showFeedbackModal(ctx context.Context, client *wumpkit.Client, in wumpkit.I
 }
 ```
 
+## Available Modal Input Components
+
+Every modal input can be wrapped inside a `LabelComponent` (`SetComponent`):
+
+- **Text Input** (`NewTextInputBuilder`): single-line or multi-line free-form text.
+- **Select Menus** (`NewStringSelectMenuBuilder`, `NewUserSelectMenuBuilder`, `NewRoleSelectMenuBuilder`, `NewMentionableSelectMenuBuilder`, `NewChannelSelectMenuBuilder`): dropdown selections.
+- **File Upload** (`NewFileUploadBuilder`): upload up to 10 attachments (`SetMinValues`, `SetMaxValues`, `SetRequired`).
+- **Radio Group** (`NewRadioGroupBuilder`): single-choice radio list (`AddOption`, `SetRequired`).
+- **Checkbox Group** (`NewCheckboxGroupBuilder`): multi-select checkbox list (`AddOption`, `SetMinValues`, `SetMaxValues`, `SetRequired`).
+- **Checkbox** (`NewCheckboxBuilder`): standalone boolean toggle (`SetDefault`).
+
 ## Handling Modal Submissions
 
-When the user submits the form, Discord sends a `*wumpkit.ModalSubmitInteraction`. Walk `modal.Data.Components` using a type switch (handling both `*wumpkit.LabelComponent` and `*wumpkit.ActionRowComponent`) to extract each submitted value:
+When the user submits the form, Discord sends a `*wumpkit.ModalSubmitInteraction`. Use the typed helpers on `modal.Data` to read fields by `custom_id` across both `LabelComponent` and legacy `ActionRowComponent` wrappers:
 
 ```go
 client.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCreateEvent) {
@@ -86,32 +97,14 @@ client.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCr
 		return
 	}
 
-	var subject, details string
+	subject, _ := modal.Data.String("feedback_subject")
+	details, _ := modal.Data.String("feedback_details")
 
-	for _, top := range modal.Data.Components {
-		var children []wumpkit.Component
-		switch c := top.(type) {
-		case *wumpkit.LabelComponent:
-			for _, sub := range c.Components {
-				children = append(children, sub)
-			}
-		case *wumpkit.ActionRowComponent:
-			for _, sub := range c.Components {
-				children = append(children, sub)
-			}
-		}
-
-		for _, child := range children {
-			if input, ok := child.(*wumpkit.TextInputComponent); ok {
-				switch input.CustomID {
-				case "feedback_subject":
-					subject = input.Value
-				case "feedback_details":
-					details = input.Value
-				}
-			}
-		}
-	}
+	// Other input helpers:
+	// choice, _ := modal.Data.String("priority_radio")
+	// checks, _ := modal.Data.Values("topics_checkboxes")
+	// agreed, _ := modal.Data.Bool("agree_checkbox")
+	// files, _ := modal.Data.Attachments("crash_logs")
 
 	_ = client.RespondMessage(ctx, modal, "Thank you! Your feedback has been received.", wumpkit.RespondMessageOptions{
 		Ephemeral: true,
@@ -120,3 +113,5 @@ client.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCr
 	log.Printf("Received feedback: [%s] %s", subject, details)
 })
 ```
+
+You can also inspect a raw [`ComponentInteractionResponse`](../../core-concepts/interfaces-and-types/#components) directly using `modal.Data.Response(customID)` or `modal.Data.ResponseByID(id)`.

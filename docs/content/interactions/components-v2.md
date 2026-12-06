@@ -59,4 +59,4 @@ func sendStatusCard(ctx context.Context, client *wumpkit.Client, channelID wumpk
 
 - When `MessageFlagIsComponentsV2` is set on a message, Discord expects you to put text inside `TextDisplayComponent` instead of the top-level `Content` or `Embeds` fields.
 - `CreateMessageOptions.Components` expects `[]wumpkit.LayoutComponent` (`*ActionRowComponent`, `*ContainerComponent`, `*SectionComponent`, `*TextDisplayComponent`, `*MediaGalleryComponent`, `*FileComponent`, `*SeparatorComponent`).
-- When reading components back from an existing message (`msg.Components`), use a Go type switch. See [Interfaces & Type Switches](../../core-concepts/interfaces-and-types/) for all concrete component types including `*wumpkit.UnknownComponent`.
+- When reading components back from an existing message (`msg.Components`), use a Go type switch. See [Interfaces & Dynamic Types](../../core-concepts/interfaces-and-types/#components) for all concrete component types including `*wumpkit.UnknownComponent`.
