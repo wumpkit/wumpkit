@@ -437,3 +437,61 @@ func TestEventHandler_PartialMessageUpdateAndExtraCacheSync(t *testing.T) {
 	assert.False(t, cache.HasChannel(ctx, 800))
 	assert.False(t, cache.HasVoiceState(ctx, 100, 88))
 }
+
+func TestEventHandler_ObfuscatedChannelUnmaskLifecycle(t *testing.T) {
+	d, cache := newTestDispatcherWithCache(t)
+	ctx := context.Background()
+
+	var createWG, wg sync.WaitGroup
+	var oldWasObfuscated, newWasObfuscated bool
+	var oldName, newName string
+	createWG.Add(1)
+	d.OnChannelCreate(func(ctx context.Context, evt ChannelCreateEvent) {
+		createWG.Done()
+	})
+	wg.Add(1)
+	d.OnChannelUpdate(func(ctx context.Context, evt ChannelUpdateEvent) {
+		oldWasObfuscated = IsChannelObfuscated(evt.OldChannel)
+		newWasObfuscated = IsChannelObfuscated(evt.NewChannel)
+		if oldCh, ok := evt.OldChannel.(NamedChannel); ok {
+			oldName = oldCh.GetName()
+		}
+		if newCh, ok := evt.NewChannel.(NamedChannel); ok {
+			newName = newCh.GetName()
+		}
+		wg.Done()
+	})
+
+	d.Dispatch(0, string(GatewayEventChannelCreate), []byte(
+		`{"id":"950","type":0,"guild_id":"100","name":"___hidden___",`+
+			`"flags":131072,"topic":null,"rate_limit_per_user":null,`+
+			`"permission_overwrites":[{"id":"100","type":0,"allow":"0","deny":"1024"}]}`,
+	))
+	createWG.Wait()
+
+	cachedHidden, ok := cache.GetChannel(ctx, 950)
+	require.True(t, ok)
+	assert.True(t, IsChannelObfuscated(cachedHidden))
+
+	d.Dispatch(0, string(GatewayEventChannelUpdate), []byte(
+		`{"id":"950","type":0,"guild_id":"100","name":"staff-chat",`+
+			`"flags":0,"topic":"Secret chat","rate_limit_per_user":5,`+
+			`"permission_overwrites":[{"id":"100","type":0,"allow":"1024","deny":"0"}]}`,
+	))
+
+	wg.Wait()
+
+	assert.True(t, oldWasObfuscated)
+	assert.False(t, newWasObfuscated)
+	assert.Equal(t, ChannelObfuscatedName, oldName)
+	assert.Equal(t, "staff-chat", newName)
+
+	cachedVisible, ok := cache.GetChannel(ctx, 950)
+	require.True(t, ok)
+	assert.False(t, IsChannelObfuscated(cachedVisible))
+	tc, ok := cachedVisible.(*TextChannel)
+	require.True(t, ok)
+	assert.Equal(t, "staff-chat", tc.GetName())
+	assert.Equal(t, "Secret chat", tc.Topic)
+	assert.Equal(t, 5*time.Second, tc.GetRateLimitPerUser())
+}

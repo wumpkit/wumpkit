@@ -93,11 +93,28 @@ const (
 	//
 	// Available only for media channels.
 	ChannelFlagHideMediaDownloadOptions ChannelFlags = 1 << 15
+
+	// ChannelFlagObfuscated indicates that the channel payload was obfuscated by Discord because
+	// the user or bot lacks VIEW_CHANNEL permission.
+	//
+	// In obfuscated Gateway channel objects, Name is set to ChannelObfuscatedName,
+	// PermissionOverwrites contains a single deny-VIEW_CHANNEL overwrite for @everyone, and
+	// sensitive metadata is cleared until VIEW_CHANNEL is granted.
+	ChannelFlagObfuscated ChannelFlags = 1 << 17
 )
+
+// ChannelObfuscatedName is the placeholder channel name Discord sends for obfuscated channels.
+// Prefer checking ChannelFlagObfuscated or IsObfuscated instead of matching this string directly.
+const ChannelObfuscatedName = "___hidden___"
 
 // Has returns true if all provided flags are set.
 func (f ChannelFlags) Has(flags ...ChannelFlags) bool {
 	return BitFieldHas(f, flags...)
+}
+
+// IsObfuscated reports whether ChannelFlagObfuscated is set.
+func (f ChannelFlags) IsObfuscated() bool {
+	return f.Has(ChannelFlagObfuscated)
 }
 
 // PermissionOverwriteType defines the type of permission overwrite target.
@@ -427,6 +444,11 @@ func (c *GuildChannelFields) GetFlags() ChannelFlags {
 	return c.Flags
 }
 
+// IsObfuscated reports whether ChannelFlagObfuscated is set on this channel.
+func (c *GuildChannelFields) IsObfuscated() bool {
+	return c.Flags.IsObfuscated()
+}
+
 func (c *GuildChannelFields) JumpURL() string {
 	return "https://discord.com/channels/" + c.GuildID.String() + "/" + c.ID.String()
 }
@@ -476,6 +498,11 @@ func (c *ThreadChannelFields) GetPermissionOverwrites() []PermissionOverwrite {
 
 func (c *ThreadChannelFields) GetFlags() ChannelFlags {
 	return c.Flags
+}
+
+// IsObfuscated reports whether ChannelFlagObfuscated is set on this thread channel.
+func (c *ThreadChannelFields) IsObfuscated() bool {
+	return c.Flags.IsObfuscated()
 }
 
 func (c *ThreadChannelFields) JumpURL() string {
@@ -1057,9 +1084,22 @@ type GuildChannel interface {
 	GetGuildID() Snowflake
 	GetPermissionOverwrites() []PermissionOverwrite
 	GetFlags() ChannelFlags
+	IsObfuscated() bool
 	JumpURL() string
 	PermissionOverwritesFor(member Member) MemberPermissionOverwrites
 	PermissionsFor(basePerms Permissions, member Member) Permissions
+}
+
+// IsChannelObfuscated reports whether ch represents an obfuscated channel.
+// It returns false if ch is nil or does not support channel obfuscation checks.
+func IsChannelObfuscated(ch Channel) bool {
+	if ch == nil {
+		return false
+	}
+	if gc, ok := ch.(interface{ IsObfuscated() bool }); ok {
+		return gc.IsObfuscated()
+	}
+	return false
 }
 
 var (
@@ -1403,6 +1443,11 @@ type PartialChannel struct {
 
 func (c *PartialChannel) GetName() string {
 	return c.Name
+}
+
+// IsObfuscated reports whether ChannelFlagObfuscated is set on this partial channel.
+func (c *PartialChannel) IsObfuscated() bool {
+	return c.Flags.IsObfuscated()
 }
 
 func (c *PartialChannel) MarshalJSON() ([]byte, error) {

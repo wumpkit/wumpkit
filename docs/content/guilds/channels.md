@@ -108,4 +108,30 @@ for _, ch := range channels {
 }
 ```
 
-Because channels share common interfaces (`Channel`, `NamedChannel`, `GuildChannel`, `AudioChannel`) over concrete pointer types (`*TextChannel`, `*VoiceChannel`, `*ForumChannel`, `*ThreadChannel`, and more), see [Interfaces & Type Switches](../../core-concepts/interfaces-and-types/) for all channel type switches.
+Note that `FetchGuildChannels` only returns channels the bot can view (`VIEW_CHANNEL`), whereas Gateway caches populated by `GUILD_CREATE` or `CHANNEL_CREATE` can include obfuscated hidden channels.
+
+## Obfuscated Channels
+
+Discord obfuscates Gateway channel payloads when the user or bot does not have `VIEW_CHANNEL` permission on a guild channel. In those payloads:
+
+- `ChannelFlagObfuscated` (`1 << 17`) is set in `Flags`.
+- `Name` is set to `ChannelObfuscatedName` (`"___hidden___"`).
+- `PermissionOverwrites` contains a single `@everyone` deny `VIEW_CHANNEL` overwrite.
+- Other sensitive metadata (`Topic`, `RateLimitPerUser`, `NSFW`, and similar fields) is omitted or cleared.
+
+Use `IsObfuscated()` on any `GuildChannel`, `PartialChannel`, or `ChannelFlags`, or `IsChannelObfuscated(ch)` when holding a generic `Channel`:
+
+```go
+if chs, ok := client.GetGuildChannels(ctx, guildID); ok {
+	for _, ch := range chs {
+		if ch.IsObfuscated() {
+			continue
+		}
+		log.Printf("#%s", ch.GetName())
+	}
+}
+```
+
+When the bot later gains `VIEW_CHANNEL` permission on an obfuscated channel (or joins the associated voice channel), Discord dispatches a `CHANNEL_UPDATE` event containing the full unobfuscated channel data and updates the cache.
+
+Because channels share common interfaces (`Channel`, `NamedChannel`, `GuildChannel`, `AudioChannel`) over concrete pointer types (`*TextChannel`, `*VoiceChannel`, `*ForumChannel`, `*ThreadChannel`, and more), see [Interfaces & Dynamic Types](../../core-concepts/interfaces-and-types/#channels) for all channel type switches.

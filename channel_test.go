@@ -126,3 +126,62 @@ func TestChannel_UnmarshalAllTypesAndRateLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestChannel_ObfuscatedChannel(t *testing.T) {
+	assert.Equal(t, ChannelFlags(1<<17), ChannelFlagObfuscated)
+	assert.Equal(t, ChannelFlags(131072), ChannelFlagObfuscated)
+
+	raw := `{
+		"id": "999",
+		"type": 0,
+		"guild_id": "100",
+		"name": "___hidden___",
+		"position": 3,
+		"parent_id": "200",
+		"flags": 131072,
+		"topic": null,
+		"nsfw": null,
+		"rate_limit_per_user": null,
+		"permission_overwrites": [
+			{"id": "100", "type": 0, "allow": "0", "deny": "1024"}
+		]
+	}`
+
+	ch, err := UnmarshalChannel([]byte(raw))
+	require.NoError(t, err)
+
+	tc, ok := ch.(*TextChannel)
+	require.True(t, ok)
+	assert.Equal(t, ChannelObfuscatedName, tc.GetName())
+	assert.True(t, tc.GetFlags().Has(ChannelFlagObfuscated))
+	assert.True(t, tc.GetFlags().IsObfuscated())
+	assert.True(t, tc.IsObfuscated())
+	assert.True(t, IsChannelObfuscated(tc))
+	assert.False(t, IsChannelObfuscated(nil))
+	assert.False(t, IsChannelObfuscated(&DMChannel{ChannelFields: ChannelFields{ID: 1}}))
+
+	perms := tc.PermissionsFor(PermissionViewChannel|PermissionSendMessages, Member{
+		ID:      5,
+		GuildID: 100,
+	})
+	assert.False(t, perms.Has(PermissionViewChannel))
+
+	var pc PartialChannel
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"999","type":0,"flags":131072}`), &pc))
+	assert.True(t, pc.IsObfuscated())
+
+	// verify ThreadChannelFields.IsObfuscated() and GuildChannel interface behavior
+	rawThread := `{
+		"id": "1001",
+		"type": 11,
+		"guild_id": "100",
+		"parent_id": "999",
+		"name": "___hidden___",
+		"flags": 131072
+	}`
+	threadCh, err := UnmarshalChannel([]byte(rawThread))
+	require.NoError(t, err)
+	gc, ok := threadCh.(GuildChannel)
+	require.True(t, ok)
+	assert.True(t, gc.IsObfuscated())
+}
