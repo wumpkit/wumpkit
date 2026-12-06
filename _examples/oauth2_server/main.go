@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strconv"
 
 	"github.com/wumpkit/wumpkit"
 )
@@ -23,11 +22,10 @@ func main() {
 		log.Fatal("DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET environment variables are required")
 	}
 
-	clientIDNum, err := strconv.ParseUint(clientIDStr, 10, 64)
+	clientID, err := wumpkit.ParseSnowflake(clientIDStr)
 	if err != nil {
 		log.Fatalf("Invalid DISCORD_CLIENT_ID: %v", err)
 	}
-	clientID := wumpkit.Snowflake(clientIDNum)
 
 	// create client
 	client := wumpkit.New(context.Background())

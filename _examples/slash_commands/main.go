@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wumpkit/wumpkit"
@@ -14,16 +14,14 @@ import (
 func main() {
 	token := os.Getenv("DISCORD_TOKEN")
 	appIDStr := os.Getenv("DISCORD_APP_ID")
-
 	if token == "" || appIDStr == "" {
 		log.Fatal("Both DISCORD_TOKEN and DISCORD_APP_ID environment variables are required")
 	}
 
-	appIDNum, err := strconv.ParseUint(appIDStr, 10, 64)
+	appID, err := wumpkit.ParseSnowflake(appIDStr)
 	if err != nil {
 		log.Fatalf("Invalid DISCORD_APP_ID: %v", err)
 	}
-	appID := wumpkit.Snowflake(appIDNum)
 
 	bot := wumpkit.New(
 		context.Background(),
@@ -33,81 +31,54 @@ func main() {
 		}),
 	)
 
-	// register & Synchronize Global Application Commands when bot is ready
+	// register global slash commands and context menus on READY
 	bot.OnReady(func(ctx context.Context, event wumpkit.ReadyEvent) {
 		log.Printf("Logged in as %s (ID: %s)", event.User.Username, event.User.ID)
 
-		// 1. fluent Slash Command: /ping
 		pingCmd := wumpkit.NewSlashCommandBuilder("ping", "Check bot gateway latency").Build()
 
-		// 2. fluent Slash Command: /info with options and choices
-		infoCmd := wumpkit.NewSlashCommandBuilder("info", "Get server or user information").
+		infoCmd := wumpkit.NewSlashCommandBuilder("info", "Get user information").
 			AddUserOption("target", "Target user to inspect", false).
 			AddStringOption(
-				"detail", "Detail level", false,
+				"detail",
+				"Detail level",
+				false,
 				wumpkit.NewStringChoice("Standard", "standard"),
 				wumpkit.NewStringChoice("Extended", "extended"),
 			).
+			AddOption(&wumpkit.ApplicationCommandOptionString{
+				OptionBase: wumpkit.OptionBase{
+					Type:        wumpkit.ApplicationCommandOptionTypeString,
+					Name:        "topic",
+					Description: "Optional topic filter (supports autocomplete)",
+				},
+				ChoiceBase: wumpkit.ChoiceBase{
+					Autocomplete: true,
+				},
+			}).
 			Build()
 
-		// 3. fluent Context Menu Command: User Info (Right-click User -> Apps -> User Profile)
 		userProfileCmd := wumpkit.NewUserCommandBuilder("User Profile").Build()
+		inspectMsgCmd := wumpkit.NewMessageCommandBuilder("Inspect Message").Build()
 
-		// atomically synchronize all application commands with Discord in a single bulk overwrite call
-		commands := []wumpkit.ApplicationCommand{pingCmd, infoCmd, userProfileCmd}
+		commands := []wumpkit.ApplicationCommand{pingCmd, infoCmd, userProfileCmd, inspectMsgCmd}
 		synced, err := bot.BulkOverwriteGlobalApplicationCommands(ctx, appID, commands)
 		if err != nil {
 			log.Fatalf("Failed synchronizing application commands: %v", err)
 		}
-		log.Printf("Successfully synchronized %d application commands with Discord", len(synced))
+		log.Printf("Successfully synchronized %d application commands", len(synced))
 	})
 
-	// handle Slash Command and Context Menu Interactions
 	bot.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCreateEvent) {
 		switch in := event.Interaction.(type) {
 		case *wumpkit.ChatInputCommandInteraction:
-			switch in.Data.Name {
-			case "ping":
-				latency := bot.ShardManager().AverageLatency()
-				msg := fmt.Sprintf("Pong. Gateway Latency: %v", latency)
-				_ = bot.RespondMessage(ctx, in, msg)
-
-			case "info":
-				// defer response to show Discord loading state
-				_ = bot.DeferResponse(ctx, in, false)
-
-				// simulate async background work
-				time.Sleep(200 * time.Millisecond)
-
-				user := in.Author()
-
-				embed := wumpkit.NewEmbedBuilder().
-					SetTitle("User Information").
-					SetDescription(fmt.Sprintf(
-						"%s\n%s: %s\n%s: %s\n%s: %v",
-						wumpkit.Bold("Target Details"),
-						wumpkit.InlineCode("Username"), user.Username,
-						wumpkit.InlineCode("User ID"), user.ID,
-						wumpkit.InlineCode("Is Bot"), user.Bot,
-					)).
-					SetThumbnail(user.AvatarURL()).
-					SetColor(wumpkit.ColorSummerSky).
-					SetTimestamp(time.Now()).
-					Build()
-
-				_, _ = bot.EditOriginalInteractionResponse(ctx, appID, in.GetToken(), wumpkit.EditFollowupMessageOptions{
-					Embeds: &[]wumpkit.Embed{embed},
-				})
-			}
-
+			handleSlashCommand(ctx, bot, appID, in)
+		case *wumpkit.AutoCompleteInteraction:
+			handleAutocomplete(ctx, bot, in)
 		case *wumpkit.UserContextMenuCommandInteraction:
-			if in.Data.Name == "User Profile" {
-				targetUser := in.Data.Resolved.Users[in.Data.TargetID]
-				msg := fmt.Sprintf("Context menu profile lookup for: %s (ID: %s)", targetUser.Username, targetUser.ID)
-				_ = bot.RespondMessage(ctx, in, msg, wumpkit.RespondMessageOptions{
-					Ephemeral: true,
-				})
-			}
+			handleUserCommand(ctx, bot, in)
+		case *wumpkit.MessageContextMenuCommandInteraction:
+			handleMessageCommand(ctx, bot, in)
 		}
 	})
 
@@ -115,4 +86,117 @@ func main() {
 	if err := bot.StartGatewayWithSignals(); err != nil {
 		log.Fatalf("Bot error: %v", err)
 	}
+}
+
+func handleSlashCommand(
+	ctx context.Context,
+	bot *wumpkit.Client,
+	appID wumpkit.Snowflake,
+	in *wumpkit.ChatInputCommandInteraction,
+) {
+	switch in.Data.Name {
+	case "ping":
+		latency := bot.ShardManager().AverageLatency()
+		_ = bot.RespondMessage(ctx, in, fmt.Sprintf("Pong! Gateway Latency: %v", latency))
+
+	case "info":
+		_ = bot.DeferResponse(ctx, in, false)
+
+		target := *in.Author()
+		if u, ok := in.Data.User("target"); ok {
+			target = u
+		}
+		detail, ok := in.Data.String("detail")
+		if !ok {
+			detail = "standard"
+		}
+		topic, _ := in.Data.String("topic")
+
+		desc := fmt.Sprintf(
+			"%s: %s\n%s: %s\n%s: %s",
+			wumpkit.InlineCode("Username"), target.Username,
+			wumpkit.InlineCode("User ID"), target.ID,
+			wumpkit.InlineCode("Detail"), detail,
+		)
+		if topic != "" {
+			desc += fmt.Sprintf("\n%s: %s", wumpkit.InlineCode("Topic"), topic)
+		}
+
+		embed := wumpkit.NewEmbedBuilder().
+			SetTitle("User Information").
+			SetDescription(desc).
+			SetThumbnail(target.AvatarURL()).
+			SetColor(wumpkit.ColorSummerSky).
+			SetTimestamp(time.Now()).
+			Build()
+
+		_, _ = bot.EditOriginalInteractionResponse(
+			ctx,
+			appID,
+			in.GetToken(),
+			wumpkit.EditFollowupMessageOptions{Embeds: &[]wumpkit.Embed{embed}},
+		)
+	}
+}
+
+func handleAutocomplete(
+	ctx context.Context,
+	bot *wumpkit.Client,
+	in *wumpkit.AutoCompleteInteraction,
+) {
+	focused := in.Data.Focused()
+	if focused == nil || focused.Name != "topic" {
+		return
+	}
+
+	prefix := strings.ToLower(focused.String())
+	allTopics := []string{"gateway", "rest", "caching", "components", "modals"}
+	var choices []wumpkit.ApplicationCommandOptionChoice
+	for _, t := range allTopics {
+		if strings.HasPrefix(t, prefix) {
+			choices = append(choices, wumpkit.ApplicationCommandOptionChoice{Name: t, Value: t})
+		}
+	}
+	_ = bot.RespondAutocomplete(ctx, in, choices)
+}
+
+func handleUserCommand(
+	ctx context.Context,
+	bot *wumpkit.Client,
+	in *wumpkit.UserContextMenuCommandInteraction,
+) {
+	if in.Data.Name != "User Profile" {
+		return
+	}
+
+	targetUser, ok := in.Data.TargetUser()
+	if !ok {
+		return
+	}
+	msg := fmt.Sprintf("User: %s (ID: %s)", targetUser.Username, targetUser.ID)
+	if member, ok := in.Data.TargetMember(); ok && member.Nickname != "" {
+		msg += fmt.Sprintf(" | Nickname: %s", member.Nickname)
+	}
+	_ = bot.RespondMessage(ctx, in, msg, wumpkit.RespondMessageOptions{Ephemeral: true})
+}
+
+func handleMessageCommand(
+	ctx context.Context,
+	bot *wumpkit.Client,
+	in *wumpkit.MessageContextMenuCommandInteraction,
+) {
+	if in.Data.Name != "Inspect Message" {
+		return
+	}
+
+	msg, ok := in.Data.TargetMessage()
+	if !ok {
+		return
+	}
+	authorName := msg.Author.Username
+	if author, ok := in.Data.TargetAuthor(); ok {
+		authorName = author.Username
+	}
+	reply := fmt.Sprintf("Message %s by %s (%d chars)", msg.ID, authorName, len(msg.Content))
+	_ = bot.RespondMessage(ctx, in, reply, wumpkit.RespondMessageOptions{Ephemeral: true})
 }
