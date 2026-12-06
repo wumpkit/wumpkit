@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
+### Added
+- Modal interactive components and builders: `FileUploadComponent` (`NewFileUploadBuilder`), `RadioGroupComponent` / `RadioGroupOption` (`NewRadioGroupBuilder`), `CheckboxGroupComponent` / `CheckboxGroupOption` (`NewCheckboxGroupBuilder`), `CheckboxComponent` (`NewCheckboxBuilder`), matching `ComponentTypeFileUpload` / `ComponentTypeRadioGroup` / `ComponentTypeCheckboxGroup` / `ComponentTypeCheckbox` constants, `ComponentType.IsMessageComponent()` / `IsModalComponent()`, and `SetRequired` on user, role, mentionable, and channel select menu builders.
+- Typed interaction helpers across context menus (`TargetMessage`, `TargetAuthor`, `TargetMember`, `TargetUser`), components (`Value`, `Users`, `Members`, `Roles`, `Channels`), autocomplete (`Focused`), and modal submissions (`ComponentInteractionResponse`, `Response`, `ResponseByID`, `String`, `Values`, `Bool`, `Attachments`, `Users`, `Members`, `Roles`, `Channels`).
+- Channel obfuscation detection: `ChannelFlagObfuscated`, `ChannelObfuscatedName`, `ChannelFlags.IsObfuscated()`, `IsObfuscated()` on guild/thread/partial channels (`GuildChannel`), and `IsChannelObfuscated`.
+- Paginated channel pins API (`FetchChannelPins`, `FetchChannelPinsOptions`, `ChannelPinsPage`, `MessagePin`) and `Message.Actor` for bot-join system messages.
+
+### Changed
+- Updated `FetchPinnedMessages`, `PinMessage`, and `UnpinMessage` to use Discord's paginated `/channels/{id}/messages/pins` endpoints.
+- Removed implicit `recover()` from Gateway event dispatch so handler panics propagate with full stack traces; documented the opt-in `withRecovery` handler wrapper pattern and updated component, slash-command, and OAuth2 examples.
+
+## [1.1.1] - 2026-12-03
+
+### Added
+- `AuditLogChangeKey` enum constants and type documentation for audit log `OldValue` and `NewValue`.
+
+### Changed
+- Added the Interfaces & Dynamic Types guide, updated example snippets, and improved documentation navigation.
+
+### Fixed
+- Fixed gateway member IDs, ring buffer updates, and cascade eviction across in-memory and Redis cache managers.
+
 ## [1.1.0] - 2026-12-03
 
 ### Added
