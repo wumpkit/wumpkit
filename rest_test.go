@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -367,4 +368,82 @@ func TestREST_WebhookMultipartNoAuthAndGuildOptions(t *testing.T) {
 		FetchGuildWidgetImageOptions{Style: GuildWidgetStyleBanner2},
 	)
 	assert.Equal(t, srv.URL+"/guilds/42/widget.png?style=banner2", widgetURL)
+}
+
+func TestClient_ChannelPinsAndMessageActor(t *testing.T) {
+	c, ts := newTestClientWithServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/channels/300/messages/pins":
+			w.WriteHeader(http.StatusOK)
+			qBefore := r.URL.Query().Get("before")
+			if qBefore == "" {
+				assert.Equal(t, "50", r.URL.Query().Get("limit"))
+				_, _ = w.Write([]byte(`{
+					"has_more": true,
+					"items": [
+						{
+							"pinned_at": "2026-12-01T12:00:00Z",
+							"message": {"id": "10", "channel_id": "300", "content": "newest pin"}
+						}
+					]
+				}`))
+				return
+			}
+			if qBefore == "2026-12-01T13:00:00Z" {
+				assert.Equal(t, "25", r.URL.Query().Get("limit"))
+			}
+			_, _ = w.Write([]byte(`{
+				"has_more": false,
+				"items": [
+					{
+						"pinned_at": "2026-12-01T10:00:00Z",
+						"message": {"id": "9", "channel_id": "300", "content": "older pin"}
+					}
+				]
+			}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/channels/300/messages/pins/10":
+			assert.Equal(t, "pin reason", r.Header.Get("X-Audit-Log-Reason"))
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && r.URL.Path == "/channels/300/messages/pins/10":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+		}
+	})
+	defer ts.Close()
+	defer c.Shutdown()
+
+	ctx := context.Background()
+	before := time.Date(2026, 12, 1, 13, 0, 0, 0, time.UTC)
+	page, err := c.FetchChannelPins(ctx, 300, FetchChannelPinsOptions{
+		Before: &before,
+		Limit:  25,
+	})
+	require.NoError(t, err)
+	assert.False(t, page.HasMore)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, Snowflake(9), page.Items[0].Message.ID)
+
+	all, err := c.FetchPinnedMessages(ctx, 300)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	assert.Equal(t, Snowflake(10), all[0].ID)
+	assert.Equal(t, Snowflake(9), all[1].ID)
+
+	require.NoError(t, c.PinMessage(ctx, 300, 10, "pin reason"))
+	require.NoError(t, c.UnpinMessage(ctx, 300, 10))
+
+	rawJoin := []byte(`{
+		"id": "500",
+		"channel_id": "300",
+		"type": 7,
+		"author": {"id": "1", "username": "my_bot", "bot": true},
+		"actor": {"id": "77", "username": "inviter_user"}
+	}`)
+	var msg Message
+	require.NoError(t, json.Unmarshal(rawJoin, &msg))
+	assert.Equal(t, MessageTypeUserJoin, msg.Type)
+	require.NotNil(t, msg.Actor)
+	assert.Equal(t, Snowflake(77), msg.Actor.ID)
+	assert.Equal(t, "inviter_user", msg.Actor.Username)
 }

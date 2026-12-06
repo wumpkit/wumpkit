@@ -72,3 +72,32 @@ if err != nil {
 
 log.Printf("retrieved %d messages from history", len(messages))
 ```
+
+## Fetching Pinned Messages
+
+Use `FetchChannelPins` to fetch pinned messages page by page (up to 50 per request out of Discord's 250-pin channel limit), or `FetchPinnedMessages` to load all pinned messages automatically:
+
+```go
+page, err := client.FetchChannelPins(ctx, channelID, wumpkit.FetchChannelPinsOptions{
+	Limit: 50,
+})
+if err != nil {
+	log.Printf("failed to fetch pins: %v", err)
+	return
+}
+
+for _, pin := range page.Items {
+	log.Printf("Pinned at %s: %s", pin.PinnedAt, pin.Message.Content)
+}
+
+if page.HasMore && len(page.Items) > 0 {
+	before := page.Items[len(page.Items)-1].PinnedAt
+	nextPage, err := client.FetchChannelPins(ctx, channelID, wumpkit.FetchChannelPinsOptions{
+		Before: &before,
+		Limit:  50,
+	})
+	if err == nil {
+		log.Printf("Next page items: %d", len(nextPage.Items))
+	}
+}
+```

@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // AllowedMentionType represents the allowed mention types.
@@ -494,18 +495,106 @@ func (r *requester) BulkDeleteMessages(
 	})
 }
 
-// FetchPinnedMessages returns all pinned messages in the channel.
+// MessagePin represents a pinned message item returned by Discord's paginated pins endpoint.
 //
-// Reference: https://discord.com/developers/docs/resources/message#get-pinned-messages
+// Reference: https://discord.com/developers/docs/resources/message#message-pin-object
+type MessagePin struct {
+	// PinnedAt is when the message was pinned.
+	PinnedAt time.Time `json:"pinned_at"`
+
+	// Message is the pinned message object.
+	Message Message `json:"message"`
+}
+
+// ChannelPinsPage represents a page of pinned messages returned by FetchChannelPins.
+//
+// Reference: https://discord.com/developers/docs/resources/message#get-channel-pins
+type ChannelPinsPage struct {
+	// Items contains the pinned messages in this page, newest pins first.
+	Items []MessagePin `json:"items"`
+
+	// HasMore reports whether more pinned messages exist before the last item's PinnedAt time.
+	HasMore bool `json:"has_more"`
+}
+
+// FetchChannelPinsOptions contains query options for fetching pinned messages in a channel.
+//
+// Reference: https://discord.com/developers/docs/resources/message#get-channel-pins
+type FetchChannelPinsOptions struct {
+	// Before fetches messages pinned before this timestamp.
+	Before *time.Time
+
+	// Limit is the maximum number of pinned messages to return (1-50, default 50).
+	Limit int
+}
+
+// FetchChannelPins returns a single page of pinned messages in the channel.
+//
+// Reference: https://discord.com/developers/docs/resources/message#get-channel-pins
+func (r *requester) FetchChannelPins(
+	ctx context.Context,
+	channelID Snowflake,
+	opts ...FetchChannelPinsOptions,
+) (ChannelPinsPage, error) {
+	var first FetchChannelPinsOptions
+	if len(opts) > 0 {
+		first = opts[0]
+	}
+
+	query := url.Values{}
+	if first.Before != nil {
+		query.Set("before", first.Before.UTC().Format(time.RFC3339Nano))
+	}
+	if first.Limit > 0 {
+		query.Set("limit", strconv.Itoa(first.Limit))
+	}
+
+	endpoint := fmt.Sprintf("/channels/%s/messages/pins", channelID)
+	if len(query) > 0 {
+		endpoint += "?" + query.Encode()
+	}
+
+	return requestJSON[ChannelPinsPage](ctx, r, Request{
+		Method: http.MethodGet,
+		URL:    endpoint,
+	})
+}
+
+// FetchPinnedMessages returns all pinned messages in the channel by paginating
+// through Discord's /messages/pins endpoint.
+//
+// Reference: https://discord.com/developers/docs/resources/message#get-channel-pins
 func (r *requester) FetchPinnedMessages(
 	ctx context.Context,
 	channelID Snowflake,
 ) ([]Message, error) {
-	endpoint := fmt.Sprintf("/channels/%s/pins", channelID)
-	return requestJSON[[]Message](ctx, r, Request{
-		Method: http.MethodGet,
-		URL:    endpoint,
-	})
+	var messages []Message
+	var before *time.Time
+
+	for {
+		page, err := r.FetchChannelPins(ctx, channelID, FetchChannelPinsOptions{
+			Before: before,
+			Limit:  50,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		for _, item := range page.Items {
+			messages = append(messages, item.Message)
+		}
+		if !page.HasMore || len(page.Items) == 0 {
+			break
+		}
+
+		nextBefore := page.Items[len(page.Items)-1].PinnedAt
+		if before != nil && !nextBefore.Before(*before) {
+			break
+		}
+		before = &nextBefore
+	}
+
+	return messages, nil
 }
 
 // PinMessage pins a message in the channel.
@@ -520,7 +609,7 @@ func (r *requester) PinMessage(
 	if len(reason) > 0 {
 		auditReason = reason[0]
 	}
-	endpoint := fmt.Sprintf("/channels/%s/pins/%s", channelID, messageID)
+	endpoint := fmt.Sprintf("/channels/%s/messages/pins/%s", channelID, messageID)
 	return requestVoid(ctx, r, Request{
 		Method: http.MethodPut,
 		URL:    endpoint,
@@ -540,7 +629,7 @@ func (r *requester) UnpinMessage(
 	if len(reason) > 0 {
 		auditReason = reason[0]
 	}
-	endpoint := fmt.Sprintf("/channels/%s/pins/%s", channelID, messageID)
+	endpoint := fmt.Sprintf("/channels/%s/messages/pins/%s", channelID, messageID)
 	return requestVoid(ctx, r, Request{
 		Method: http.MethodDelete,
 		URL:    endpoint,
