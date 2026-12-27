@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alicebob/miniredis/v2"
-	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/wumpkit/wumpkit"
@@ -13,11 +11,10 @@ import (
 )
 
 func TestRedisRateLimitStore_GlobalLockMonotonicAndReserveExpiry(t *testing.T) {
-	mr := miniredis.RunT(t)
-	rdb := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	backend := setupRedisClient(t)
+	defer backend.cleanup()
 
-	store := wumpkitredis.NewRedisRateLimitStore(rdb)
+	store := wumpkitredis.NewRedisRateLimitStore(backend.client)
 
 	far := time.Now().Add(10 * time.Second).Truncate(time.Millisecond)
 	near := time.Now().Add(1 * time.Second).Truncate(time.Millisecond)

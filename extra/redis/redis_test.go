@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,58 +27,44 @@ import (
 	wumpkitredis "github.com/wumpkit/wumpkit/extra/redis"
 )
 
-// testRedisBackend encapsulates a Redis UniversalClient and provides an AdvanceTime helper
-// that works seamlessly with both real Testcontainers Redis and in-process miniredis.
+// testRedisBackend encapsulates a Redis UniversalClient backed by Testcontainers.
 type testRedisBackend struct {
 	client  redis.UniversalClient
-	mr      *miniredis.Miniredis
 	cleanup func()
 }
 
 func (b *testRedisBackend) AdvanceTime(d time.Duration) {
-	if b.mr != nil {
-		b.mr.FastForward(d)
-	} else {
-		time.Sleep(d)
-	}
+	time.Sleep(d)
 }
 
-// setupRedisClient creates a Redis UniversalClient backed by a Testcontainers Redis container
-// (or falls back to miniredis if Docker daemon is not available in the test environment).
+// setupRedisClient creates a Redis UniversalClient backed by a Testcontainers Redis container,
+// skipping the test if Docker/Testcontainers is unavailable in the environment.
 func setupRedisClient(t *testing.T) *testRedisBackend {
+	t.Helper()
 	ctx := context.Background()
 
-	// try spinning up a real Redis container with Testcontainers
 	redisContainer, err := redismodule.Run(ctx, "redis:7-alpine")
-	if err == nil && redisContainer != nil {
-		connStr, err := redisContainer.ConnectionString(ctx)
-		if err == nil {
-			opts, err := redis.ParseURL(connStr)
-			if err == nil {
-				rdb := redis.NewClient(opts)
-				return &testRedisBackend{
-					client: rdb,
-					cleanup: func() {
-						_ = rdb.Close()
-						_ = testcontainers.TerminateContainer(redisContainer)
-					},
-				}
-			}
-		}
-		_ = testcontainers.TerminateContainer(redisContainer)
+	if err != nil || redisContainer == nil {
+		t.Skipf("skipping redis test: testcontainers/docker unavailable: %v", err)
+		return nil
 	}
 
-	// fallback to in-process miniredis if Docker is not available in environment
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{
-		Addr: mr.Addr(),
-	})
+	connStr, err := redisContainer.ConnectionString(ctx)
+	if err != nil {
+		_ = testcontainers.TerminateContainer(redisContainer)
+		t.Fatalf("failed getting redis connection string: %v", err)
+	}
+	opts, err := redis.ParseURL(connStr)
+	if err != nil {
+		_ = testcontainers.TerminateContainer(redisContainer)
+		t.Fatalf("failed parsing redis connection string: %v", err)
+	}
+	rdb := redis.NewClient(opts)
 	return &testRedisBackend{
 		client: rdb,
-		mr:     mr,
 		cleanup: func() {
 			_ = rdb.Close()
-			mr.Close()
+			_ = testcontainers.TerminateContainer(redisContainer)
 		},
 	}
 }
@@ -468,10 +453,9 @@ func TestRedisRateLimitStore(t *testing.T) {
 }
 
 func TestRedisCacheManager_GetChannelNilContext(t *testing.T) {
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
-	cm := wumpkitredis.NewRedisCacheManager(rdb)
+	backend := setupRedisClient(t)
+	defer backend.cleanup()
+	cm := wumpkitredis.NewRedisCacheManager(backend.client)
 	defer cm.Close()
 
 	ch := &wumpkit.TextChannel{
@@ -500,10 +484,9 @@ func TestRedisCacheManager_GetChannelNilContext(t *testing.T) {
 }
 
 func TestRedisCacheManager_VoiceStateChannelMoveRemovesOldChannel(t *testing.T) {
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
-	cm := wumpkitredis.NewRedisCacheManager(rdb)
+	backend := setupRedisClient(t)
+	defer backend.cleanup()
+	cm := wumpkitredis.NewRedisCacheManager(backend.client)
 	defer cm.Close()
 
 	ctx := context.Background()
@@ -538,10 +521,9 @@ func TestRedisCacheManager_VoiceStateChannelMoveRemovesOldChannel(t *testing.T) 
 }
 
 func TestRedisCacheManager_CountViaScan(t *testing.T) {
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
-	cm := wumpkitredis.NewRedisCacheManager(rdb)
+	backend := setupRedisClient(t)
+	defer backend.cleanup()
+	cm := wumpkitredis.NewRedisCacheManager(backend.client)
 	defer cm.Close()
 
 	ctx := context.Background()
@@ -551,10 +533,9 @@ func TestRedisCacheManager_CountViaScan(t *testing.T) {
 }
 
 func TestRedisCacheManager_CascadeChannelAndGuildDeletion(t *testing.T) {
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
-	cm := wumpkitredis.NewRedisCacheManager(rdb)
+	backend := setupRedisClient(t)
+	defer backend.cleanup()
+	cm := wumpkitredis.NewRedisCacheManager(backend.client)
 	defer cm.Close()
 
 	ctx := context.Background()
