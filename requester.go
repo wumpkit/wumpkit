@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +43,6 @@ import (
 const (
 	apiVersion          = "v10"
 	defaultBaseURL      = "https://discord.com/api/" + apiVersion
-	defaultUserAgent    = "DiscordBot (wumpkit, v1.0.0)"
 	headerReason        = "X-Audit-Log-Reason"
 	headerAuthorization = "Authorization"
 	headerContentType   = "Content-Type"
@@ -51,6 +51,19 @@ const (
 	headerRetryAfter    = "Retry-After"
 	contentTypeJSON     = "application/json"
 )
+
+var defaultUserAgent = "DiscordBot (https://github.com/wumpkit/wumpkit, " + libraryVersion() + ")"
+
+func libraryVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/wumpkit/wumpkit" {
+				return dep.Version
+			}
+		}
+	}
+	return "dev"
+}
 
 // ErrMaxRetriesExceeded is a sentinel error returned when an HTTP request exceeds its maximum configured retries.
 var ErrMaxRetriesExceeded = errors.New("wumpkit: max retries exceeded")

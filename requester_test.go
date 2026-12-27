@@ -238,3 +238,8 @@ func TestRequester_UTF8AuditReasonAndNegativeMaxRetries(t *testing.T) {
 	_ = body.Close()
 	assert.Equal(t, "cleanup%20%E2%9C%93", gotReason.Load())
 }
+
+func TestDefaultUserAgent(t *testing.T) {
+	assert.Contains(t, defaultUserAgent, "DiscordBot (https://github.com/wumpkit/wumpkit, ")
+	assert.NotEmpty(t, libraryVersion())
+}
