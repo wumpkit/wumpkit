@@ -54,11 +54,13 @@ func TestReusableBuilder_Reset(t *testing.T) {
 
 	// embedBuilder reuse
 	embedBuilder := NewEmbedBuilder().SetTitle("Embed 1")
-	e1 := embedBuilder.Build()
+	e1, err := embedBuilder.Build()
+	assert.NoError(t, err)
 	assert.Equal(t, "Embed 1", e1.Title)
 
 	embedBuilder.Reset()
 	embedBuilder.SetTitle("Embed 2")
-	e2 := embedBuilder.Build()
+	e2, err := embedBuilder.Build()
+	assert.NoError(t, err)
 	assert.Equal(t, "Embed 2", e2.Title)
 }

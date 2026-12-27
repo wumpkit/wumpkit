@@ -56,7 +56,7 @@ func main() {
 }
 
 func sendInteractiveMenu(ctx context.Context, bot *wumpkit.Client, channelID wumpkit.Snowflake) {
-	buttonRow := wumpkit.NewActionRowBuilder().SetComponent(
+	buttonRow, err := wumpkit.NewActionRowBuilder().SetComponent(
 		wumpkit.NewButtonBuilder().
 			SetCustomID("btn_open_modal").
 			SetLabel("Open Survey Modal").
@@ -78,43 +78,66 @@ func sendInteractiveMenu(ctx context.Context, bot *wumpkit.Client, channelID wum
 			SetStyle(wumpkit.ButtonStyleLink).
 			Build(),
 	).Build()
+	if err != nil {
+		log.Printf("Failed to build button row: %v", err)
+		return
+	}
 
-	colorRow := wumpkit.NewActionRowBuilder().SetComponent(
-		wumpkit.NewStringSelectMenuBuilder().
-			SetCustomID("select_theme").
-			SetPlaceholder("Choose a theme...").
-			SetOptions([]wumpkit.SelectOptionStructure{
-				{Label: "Summer Sky", Value: "sky", Description: "Light blue theme"},
-				{Label: "Emerald", Value: "emerald", Description: "Fresh green theme"},
-				{Label: "Ruby", Value: "ruby", Description: "Bold crimson theme"},
-			}).
-			Build(),
-	).Build()
+	themeMenu, err := wumpkit.NewStringSelectMenuBuilder().
+		SetCustomID("select_theme").
+		SetPlaceholder("Choose a theme...").
+		SetOptions([]wumpkit.SelectOptionStructure{
+			{Label: "Summer Sky", Value: "sky", Description: "Light blue theme"},
+			{Label: "Emerald", Value: "emerald", Description: "Fresh green theme"},
+			{Label: "Ruby", Value: "ruby", Description: "Bold crimson theme"},
+		}).
+		Build()
+	if err != nil {
+		log.Printf("Failed to build theme menu: %v", err)
+		return
+	}
+	colorRow, err := wumpkit.NewActionRowBuilder().SetComponent(themeMenu).Build()
+	if err != nil {
+		log.Printf("Failed to build color row: %v", err)
+		return
+	}
 
-	mentionableRow := wumpkit.NewActionRowBuilder().SetComponent(
+	mentionableRow, err := wumpkit.NewActionRowBuilder().SetComponent(
 		wumpkit.NewMentionableSelectMenuBuilder().
 			SetCustomID("select_targets").
 			SetPlaceholder("Pick users or roles...").
 			SetMaxValues(3).
 			Build(),
 	).Build()
+	if err != nil {
+		log.Printf("Failed to build mentionable row: %v", err)
+		return
+	}
 
-	channelRow := wumpkit.NewActionRowBuilder().SetComponent(
+	channelRow, err := wumpkit.NewActionRowBuilder().SetComponent(
 		wumpkit.NewChannelSelectMenuBuilder().
 			SetCustomID("select_channels").
 			SetPlaceholder("Pick text channels...").
 			AddChannelType(wumpkit.ChannelTypeGuildText).
 			Build(),
 	).Build()
+	if err != nil {
+		log.Printf("Failed to build channel row: %v", err)
+		return
+	}
 
-	embed := wumpkit.NewEmbedBuilder().
+	embed, err := wumpkit.NewEmbedBuilder().
 		SetTitle("Interactive Component Showcase").
 		SetDescription("Try the buttons, select menus, or open the modal form.").
 		SetColor(wumpkit.ColorSummerSky).
 		SetTimestamp(time.Now()).
 		Build()
+	if err != nil {
+		log.Printf("Failed to build embed: %v", err)
+		return
+	}
 
-	_, err := bot.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
+	_, err = bot.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
 		Embeds:     []wumpkit.Embed{embed},
 		Components: []wumpkit.LayoutComponent{buttonRow, colorRow, mentionableRow, channelRow},
 	})
@@ -124,7 +147,7 @@ func sendInteractiveMenu(ctx context.Context, bot *wumpkit.Client, channelID wum
 }
 
 func sendComponentsV2Message(ctx context.Context, bot *wumpkit.Client, channelID wumpkit.Snowflake) {
-	section := wumpkit.NewSectionBuilder().
+	section, err := wumpkit.NewSectionBuilder().
 		AddComponent(
 			wumpkit.NewTextDisplayBuilder().
 				SetContent("## Components V2\nClick the button to open the modal form.").
@@ -138,6 +161,10 @@ func sendComponentsV2Message(ctx context.Context, bot *wumpkit.Client, channelID
 				Build(),
 		).
 		Build()
+	if err != nil {
+		log.Printf("Failed to build section: %v", err)
+		return
+	}
 
 	container := wumpkit.NewContainerBuilder().
 		SetAccentColor(wumpkit.ColorMediumSeaGreen).
@@ -150,7 +177,7 @@ func sendComponentsV2Message(ctx context.Context, bot *wumpkit.Client, channelID
 		).
 		Build()
 
-	_, err := bot.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
+	_, err = bot.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
 		Flags:      wumpkit.MessageFlagIsComponentsV2,
 		Components: []wumpkit.LayoutComponent{container},
 	})
@@ -173,30 +200,36 @@ func openSurveyModal(ctx context.Context, bot *wumpkit.Client, in wumpkit.Intera
 		).
 		Build()
 
+	severityGroup, err := wumpkit.NewRadioGroupBuilder().
+		SetCustomID("modal_severity").
+		AddOption(wumpkit.RadioGroupOption{Value: "low", Label: "Low"}).
+		AddOption(wumpkit.RadioGroupOption{Value: "high", Label: "High", Default: true}).
+		SetRequired(true).
+		Build()
+	if err != nil {
+		log.Printf("Failed to build severity radio group: %v", err)
+		return
+	}
 	severity := wumpkit.NewLabelBuilder().
 		SetLabel("Severity").
-		SetComponent(
-			wumpkit.NewRadioGroupBuilder().
-				SetCustomID("modal_severity").
-				AddOption(wumpkit.RadioGroupOption{Value: "low", Label: "Low"}).
-				AddOption(wumpkit.RadioGroupOption{Value: "high", Label: "High", Default: true}).
-				SetRequired(true).
-				Build(),
-		).
+		SetComponent(severityGroup).
 		Build()
 
+	areasGroup, err := wumpkit.NewCheckboxGroupBuilder().
+		SetCustomID("modal_areas").
+		AddOption(wumpkit.CheckboxGroupOption{Value: "gateway", Label: "Gateway"}).
+		AddOption(wumpkit.CheckboxGroupOption{Value: "rest", Label: "REST API"}).
+		SetMinValues(1).
+		SetMaxValues(2).
+		SetRequired(true).
+		Build()
+	if err != nil {
+		log.Printf("Failed to build areas checkbox group: %v", err)
+		return
+	}
 	areas := wumpkit.NewLabelBuilder().
 		SetLabel("Affected Areas").
-		SetComponent(
-			wumpkit.NewCheckboxGroupBuilder().
-				SetCustomID("modal_areas").
-				AddOption(wumpkit.CheckboxGroupOption{Value: "gateway", Label: "Gateway"}).
-				AddOption(wumpkit.CheckboxGroupOption{Value: "rest", Label: "REST API"}).
-				SetMinValues(1).
-				SetMaxValues(2).
-				SetRequired(true).
-				Build(),
-		).
+		SetComponent(areasGroup).
 		Build()
 
 	uploads := wumpkit.NewLabelBuilder().
@@ -221,7 +254,7 @@ func openSurveyModal(ctx context.Context, bot *wumpkit.Client, in wumpkit.Intera
 		).
 		Build()
 
-	_, err := bot.CreateInteractionResponse(
+	_, err = bot.CreateInteractionResponse(
 		ctx,
 		in.GetID(),
 		in.GetToken(),

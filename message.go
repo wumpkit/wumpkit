@@ -16,10 +16,12 @@ package wumpkit
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 // Embed field limits as defined by Discord's API.
@@ -1094,6 +1096,13 @@ func (m *Message) URL() string {
 // EmbedBuilder helps build an Embed with chainable methods.
 type EmbedBuilder struct {
 	embed Embed
+	err   error
+}
+
+func (b *EmbedBuilder) setErr(msg string) {
+	if b.err == nil {
+		b.err = errors.New(msg)
+	}
 }
 
 // NewEmbedBuilder creates a new EmbedBuilder instance.
@@ -1103,14 +1112,13 @@ func NewEmbedBuilder() *EmbedBuilder {
 
 // SetTitle sets the embed title (max 256 chars).
 func (b *EmbedBuilder) SetTitle(title string) *EmbedBuilder {
-	if len(title) > EmbedTitleMaxLength {
-		panic(
+	if n := utf8.RuneCountInString(title); n > EmbedTitleMaxLength {
+		b.setErr(
 			"Embed title must be max " + strconv.Itoa(
 				EmbedTitleMaxLength,
-			) + " characters, got " + strconv.Itoa(
-				len(title),
-			),
+			) + " characters, got " + strconv.Itoa(n),
 		)
+		return b
 	}
 	b.embed.Title = title
 	return b
@@ -1118,14 +1126,13 @@ func (b *EmbedBuilder) SetTitle(title string) *EmbedBuilder {
 
 // SetDescription sets the embed description (max 4096 chars).
 func (b *EmbedBuilder) SetDescription(desc string) *EmbedBuilder {
-	if len(desc) > EmbedDescriptionMaxLength {
-		panic(
+	if n := utf8.RuneCountInString(desc); n > EmbedDescriptionMaxLength {
+		b.setErr(
 			"Embed description must be max " + strconv.Itoa(
 				EmbedDescriptionMaxLength,
-			) + " characters, got " + strconv.Itoa(
-				len(desc),
-			),
+			) + " characters, got " + strconv.Itoa(n),
 		)
+		return b
 	}
 	b.embed.Description = desc
 	return b
@@ -1151,14 +1158,13 @@ func (b *EmbedBuilder) SetColor(color Color) *EmbedBuilder {
 
 // SetFooter sets the embed footer text and optional icon URL.
 func (b *EmbedBuilder) SetFooter(text, iconURL string) *EmbedBuilder {
-	if len(text) > EmbedFooterTextMaxLength {
-		panic(
+	if n := utf8.RuneCountInString(text); n > EmbedFooterTextMaxLength {
+		b.setErr(
 			"Embed footer text must be max " + strconv.Itoa(
 				EmbedFooterTextMaxLength,
-			) + " characters, got " + strconv.Itoa(
-				len(text),
-			),
+			) + " characters, got " + strconv.Itoa(n),
 		)
+		return b
 	}
 	b.embed.Footer = &EmbedFooter{
 		Text:    text,
@@ -1181,14 +1187,13 @@ func (b *EmbedBuilder) SetThumbnail(url string) *EmbedBuilder {
 
 // SetAuthor sets the embed author name and optional URL/icon.
 func (b *EmbedBuilder) SetAuthor(name, url, iconURL string) *EmbedBuilder {
-	if len(name) > EmbedAuthorNameMaxLength {
-		panic(
+	if n := utf8.RuneCountInString(name); n > EmbedAuthorNameMaxLength {
+		b.setErr(
 			"Embed author name must be max " + strconv.Itoa(
 				EmbedAuthorNameMaxLength,
-			) + " characters, got " + strconv.Itoa(
-				len(name),
-			),
+			) + " characters, got " + strconv.Itoa(n),
 		)
+		return b
 	}
 	b.embed.Author = &EmbedAuthor{
 		Name:    name,
@@ -1201,25 +1206,24 @@ func (b *EmbedBuilder) SetAuthor(name, url, iconURL string) *EmbedBuilder {
 // AddField appends a field to the embed fields slice.
 func (b *EmbedBuilder) AddField(name, value string, inline bool) *EmbedBuilder {
 	if len(b.embed.Fields) >= EmbedFieldsMaxCount {
-		panic("Embed can contain a maximum of " + strconv.Itoa(EmbedFieldsMaxCount) + " fields")
+		b.setErr("Embed can contain a maximum of " + strconv.Itoa(EmbedFieldsMaxCount) + " fields")
+		return b
 	}
-	if len(name) > EmbedFieldNameMaxLength {
-		panic(
+	if n := utf8.RuneCountInString(name); n > EmbedFieldNameMaxLength {
+		b.setErr(
 			"Embed field name must be max " + strconv.Itoa(
 				EmbedFieldNameMaxLength,
-			) + " characters, got " + strconv.Itoa(
-				len(name),
-			),
+			) + " characters, got " + strconv.Itoa(n),
 		)
+		return b
 	}
-	if len(value) > EmbedFieldValueMaxLength {
-		panic(
+	if n := utf8.RuneCountInString(value); n > EmbedFieldValueMaxLength {
+		b.setErr(
 			"Embed field value must be max " + strconv.Itoa(
 				EmbedFieldValueMaxLength,
-			) + " characters, got " + strconv.Itoa(
-				len(value),
-			),
+			) + " characters, got " + strconv.Itoa(n),
 		)
+		return b
 	}
 	b.embed.Fields = append(b.embed.Fields, EmbedField{
 		Name:   name,
@@ -1232,7 +1236,8 @@ func (b *EmbedBuilder) AddField(name, value string, inline bool) *EmbedBuilder {
 // AddBlankField appends a blank field to the embed fields slice.
 func (b *EmbedBuilder) AddBlankField(inline bool) *EmbedBuilder {
 	if len(b.embed.Fields) >= EmbedFieldsMaxCount {
-		panic("Embed can contain a maximum of " + strconv.Itoa(EmbedFieldsMaxCount) + " fields")
+		b.setErr("Embed can contain a maximum of " + strconv.Itoa(EmbedFieldsMaxCount) + " fields")
+		return b
 	}
 	b.embed.Fields = append(b.embed.Fields, EmbedField{
 		Name:   "\u200E",
@@ -1245,36 +1250,35 @@ func (b *EmbedBuilder) AddBlankField(inline bool) *EmbedBuilder {
 // SetFields sets all embed fields at once.
 func (e *EmbedBuilder) SetFields(fields ...EmbedField) *EmbedBuilder {
 	if len(fields) > EmbedFieldsMaxCount {
-		panic(
+		e.setErr(
 			"Embed can contain a maximum of " + strconv.Itoa(
 				EmbedFieldsMaxCount,
 			) + " fields, got " + strconv.Itoa(
 				len(fields),
 			),
 		)
+		return e
 	}
 	for i, field := range fields {
-		if len(field.Name) > EmbedFieldNameMaxLength {
-			panic(
+		if n := utf8.RuneCountInString(field.Name); n > EmbedFieldNameMaxLength {
+			e.setErr(
 				"Embed field[" + strconv.Itoa(
 					i,
 				) + "] name must be max " + strconv.Itoa(
 					EmbedFieldNameMaxLength,
-				) + " characters, got " + strconv.Itoa(
-					len(field.Name),
-				),
+				) + " characters, got " + strconv.Itoa(n),
 			)
+			return e
 		}
-		if len(field.Value) > EmbedFieldValueMaxLength {
-			panic(
+		if n := utf8.RuneCountInString(field.Value); n > EmbedFieldValueMaxLength {
+			e.setErr(
 				"Embed field[" + strconv.Itoa(
 					i,
 				) + "] value must be max " + strconv.Itoa(
 					EmbedFieldValueMaxLength,
-				) + " characters, got " + strconv.Itoa(
-					len(field.Value),
-				),
+				) + " characters, got " + strconv.Itoa(n),
 			)
+			return e
 		}
 	}
 	e.embed.Fields = fields
@@ -1292,11 +1296,15 @@ func (b *EmbedBuilder) RemoveField(i int) *EmbedBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *EmbedBuilder) Reset() {
 	b.embed = Embed{}
+	b.err = nil
 }
 
-// Build returns the final Embed object ready to send.
-func (b *EmbedBuilder) Build() Embed {
-	return b.embed
+// Build returns the final Embed object ready to send, or the first validation error encountered.
+func (b *EmbedBuilder) Build() (Embed, error) {
+	if b.err != nil {
+		return Embed{}, b.err
+	}
+	return b.embed, nil
 }
 
 // String implements the fmt.Stringer interface.

@@ -1641,67 +1641,130 @@ func UnmarshalComponent(buf []byte) (Component, error) {
 	switch meta.Type {
 	case ComponentTypeActionRow:
 		var c ActionRowComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeButton:
 		var c ButtonComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeStringSelect:
 		var c StringSelectMenuComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeTextInput:
 		var c TextInputComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeUserSelect:
 		var c UserSelectMenuComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeRoleSelect:
 		var c RoleSelectMenuComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeMentionableSelect:
 		var c MentionableSelectMenuComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeChannelSelect:
 		var c ChannelSelectMenuComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeSection:
 		var c SectionComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeTextDisplay:
 		var c TextDisplayComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeThumbnail:
 		var c ThumbnailComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeMediaGallery:
 		var c MediaGalleryComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeFile:
 		var c FileComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeSeparator:
 		var c SeparatorComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeContainer:
 		var c ContainerComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeLabel:
 		var c LabelComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeFileUpload:
 		var c FileUploadComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeRadioGroup:
 		var c RadioGroupComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeCheckboxGroup:
 		var c CheckboxGroupComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ComponentTypeCheckbox:
 		var c CheckboxComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	default:
 		var c UnknownComponent
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	}
 }
 
@@ -1710,6 +1773,13 @@ func UnmarshalComponent(buf []byte) (Component, error) {
 // ButtonBuilder helps build a ButtonComponent with chainable methods.
 type ActionRowBuilder struct {
 	actionRow ActionRowComponent
+	err       error
+}
+
+func setBuilderErr(dst *error, msg string) {
+	if *dst == nil {
+		*dst = errors.New(msg)
+	}
 }
 
 // NewActionRowBuilder creates a new ActionRowBuilder instance.
@@ -1722,13 +1792,13 @@ func NewActionRowBuilder() *ActionRowBuilder {
 // SetComponent sets the action row components.
 func (b *ActionRowBuilder) SetComponent(components ...InteractiveComponent) *ActionRowBuilder {
 	if len(components) > ActionRowMaxComponents {
-		panic(
-			"ActionRow can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"ActionRow can contain a maximum of "+strconv.Itoa(
 				ActionRowMaxComponents,
-			) + " components, got " + strconv.Itoa(
-				len(components),
-			),
+			)+" components, got "+strconv.Itoa(len(components)),
 		)
+		return b
 	}
 	b.actionRow.Components = components
 	return b
@@ -1737,11 +1807,13 @@ func (b *ActionRowBuilder) SetComponent(components ...InteractiveComponent) *Act
 // AddComponent add's a component to the action row components.
 func (b *ActionRowBuilder) AddComponent(component InteractiveComponent) *ActionRowBuilder {
 	if len(b.actionRow.Components) >= ActionRowMaxComponents {
-		panic(
-			"ActionRow can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"ActionRow can contain a maximum of "+strconv.Itoa(
 				ActionRowMaxComponents,
-			) + " components",
+			)+" components",
 		)
+		return b
 	}
 	b.actionRow.Components = append(b.actionRow.Components, component)
 	return b
@@ -1753,11 +1825,15 @@ func (b *ActionRowBuilder) Reset() {
 		ComponentFields: ComponentFields{Type: ComponentTypeActionRow},
 		Components:      nil,
 	}
+	b.err = nil
 }
 
-// Build returns the final ActionRowComponent.
-func (b *ActionRowBuilder) Build() *ActionRowComponent {
-	return &b.actionRow
+// Build returns the final ActionRowComponent, or the first validation error encountered.
+func (b *ActionRowBuilder) Build() (*ActionRowComponent, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	return &b.actionRow, nil
 }
 
 // ButtonBuilder helps build a ButtonComponent with chainable methods.
@@ -1837,6 +1913,7 @@ func (b *ButtonBuilder) Build() *ButtonComponent {
 // StringSelectMenuBuilder helps build a StringSelectMenuComponent with chainable methods.
 type StringSelectMenuBuilder struct {
 	selectMenu StringSelectMenuComponent
+	err        error
 }
 
 // NewStringSelectMenuBuilder creates a new StringSelectMenuBuilder instance.
@@ -1863,13 +1940,13 @@ func (b *StringSelectMenuBuilder) SetOptions(
 	options []SelectOptionStructure,
 ) *StringSelectMenuBuilder {
 	if len(options) > StringSelectMenuMaxOptions {
-		panic(
-			"StringSelectMenu can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"StringSelectMenu can contain a maximum of "+strconv.Itoa(
 				StringSelectMenuMaxOptions,
-			) + " options, got " + strconv.Itoa(
-				len(options),
-			),
+			)+" options, got "+strconv.Itoa(len(options)),
 		)
+		return b
 	}
 	b.selectMenu.Options = options
 	return b
@@ -1878,11 +1955,13 @@ func (b *StringSelectMenuBuilder) SetOptions(
 // AddOption adds a single option.
 func (b *StringSelectMenuBuilder) AddOption(option SelectOptionStructure) *StringSelectMenuBuilder {
 	if len(b.selectMenu.Options) >= StringSelectMenuMaxOptions {
-		panic(
-			"StringSelectMenu can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"StringSelectMenu can contain a maximum of "+strconv.Itoa(
 				StringSelectMenuMaxOptions,
-			) + " options",
+			)+" options",
 		)
+		return b
 	}
 	b.selectMenu.Options = append(b.selectMenu.Options, option)
 	return b
@@ -1919,11 +1998,15 @@ func (b *StringSelectMenuBuilder) Reset() {
 			ComponentFields: ComponentFields{Type: ComponentTypeStringSelect},
 		},
 	}
+	b.err = nil
 }
 
-// Build returns the final StringSelectMenuComponent.
-func (b *StringSelectMenuBuilder) Build() *StringSelectMenuComponent {
-	return &b.selectMenu
+// Build returns the final StringSelectMenuComponent, or the first validation error encountered.
+func (b *StringSelectMenuBuilder) Build() (*StringSelectMenuComponent, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	return &b.selectMenu, nil
 }
 
 // TextInputBuilder helps build a TextInputComponent with chainable methods.
@@ -2325,6 +2408,7 @@ func (b *ChannelSelectMenuBuilder) Build() *ChannelSelectMenuComponent {
 // SectionBuilder helps build a SectionComponent with chainable methods.
 type SectionBuilder struct {
 	section SectionComponent
+	err     error
 }
 
 // NewSectionBuilder creates a new SectionBuilder instance.
@@ -2343,15 +2427,15 @@ func (b *SectionBuilder) SetID(id int) *SectionBuilder {
 // SetComponents sets all components at once.
 func (b *SectionBuilder) SetComponents(components []SectionSubComponent) *SectionBuilder {
 	if len(components) < SectionMinComponents || len(components) > SectionMaxComponents {
-		panic(
-			"Section must contain between " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"Section must contain between "+strconv.Itoa(
 				SectionMinComponents,
-			) + " and " + strconv.Itoa(
+			)+" and "+strconv.Itoa(
 				SectionMaxComponents,
-			) + " components, got " + strconv.Itoa(
-				len(components),
-			),
+			)+" components, got "+strconv.Itoa(len(components)),
 		)
+		return b
 	}
 	b.section.Components = components
 	return b
@@ -2360,11 +2444,13 @@ func (b *SectionBuilder) SetComponents(components []SectionSubComponent) *Sectio
 // AddComponent adds a single component.
 func (b *SectionBuilder) AddComponent(component SectionSubComponent) *SectionBuilder {
 	if len(b.section.Components) >= SectionMaxComponents {
-		panic(
-			"Section can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"Section can contain a maximum of "+strconv.Itoa(
 				SectionMaxComponents,
-			) + " components",
+			)+" components",
 		)
+		return b
 	}
 	b.section.Components = append(b.section.Components, component)
 	return b
@@ -2383,11 +2469,15 @@ func (b *SectionBuilder) Reset() {
 		Components:      nil,
 		Accessory:       nil,
 	}
+	b.err = nil
 }
 
-// Build returns the final SectionComponent.
-func (b *SectionBuilder) Build() *SectionComponent {
-	return &b.section
+// Build returns the final SectionComponent, or the first validation error encountered.
+func (b *SectionBuilder) Build() (*SectionComponent, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	return &b.section, nil
 }
 
 // TextDisplayBuilder helps build a TextDisplayComponent with chainable methods.
@@ -2477,6 +2567,7 @@ func (b *ThumbnailBuilder) Build() *ThumbnailComponent {
 // MediaGalleryBuilder helps build a MediaGalleryComponent with chainable methods.
 type MediaGalleryBuilder struct {
 	gallery MediaGalleryComponent
+	err     error
 }
 
 // NewMediaGalleryBuilder creates a new MediaGalleryBuilder instance.
@@ -2495,15 +2586,15 @@ func (b *MediaGalleryBuilder) SetID(id int) *MediaGalleryBuilder {
 // SetItems sets all gallery items at once.
 func (b *MediaGalleryBuilder) SetItems(items []MediaGalleryItem) *MediaGalleryBuilder {
 	if len(items) < MediaGalleryMinItems || len(items) > MediaGalleryMaxItems {
-		panic(
-			"MediaGallery must contain between " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"MediaGallery must contain between "+strconv.Itoa(
 				MediaGalleryMinItems,
-			) + " and " + strconv.Itoa(
+			)+" and "+strconv.Itoa(
 				MediaGalleryMaxItems,
-			) + " items, got " + strconv.Itoa(
-				len(items),
-			),
+			)+" items, got "+strconv.Itoa(len(items)),
 		)
+		return b
 	}
 	b.gallery.Items = items
 	return b
@@ -2512,11 +2603,13 @@ func (b *MediaGalleryBuilder) SetItems(items []MediaGalleryItem) *MediaGalleryBu
 // AddItem adds a single gallery item.
 func (b *MediaGalleryBuilder) AddItem(item MediaGalleryItem) *MediaGalleryBuilder {
 	if len(b.gallery.Items) >= MediaGalleryMaxItems {
-		panic(
-			"MediaGallery can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"MediaGallery can contain a maximum of "+strconv.Itoa(
 				MediaGalleryMaxItems,
-			) + " items",
+			)+" items",
 		)
+		return b
 	}
 	b.gallery.Items = append(b.gallery.Items, item)
 	return b
@@ -2528,11 +2621,15 @@ func (b *MediaGalleryBuilder) Reset() {
 		ComponentFields: ComponentFields{Type: ComponentTypeMediaGallery},
 		Items:           nil,
 	}
+	b.err = nil
 }
 
-// Build returns the final MediaGalleryComponent.
-func (b *MediaGalleryBuilder) Build() *MediaGalleryComponent {
-	return &b.gallery
+// Build returns the final MediaGalleryComponent, or the first validation error encountered.
+func (b *MediaGalleryBuilder) Build() (*MediaGalleryComponent, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	return &b.gallery, nil
 }
 
 // FileBuilder helps build a FileComponent with chainable methods.
@@ -2781,6 +2878,7 @@ func (b *FileUploadBuilder) Build() *FileUploadComponent {
 // RadioGroupBuilder helps build a RadioGroupComponent with chainable methods.
 type RadioGroupBuilder struct {
 	radioGroup RadioGroupComponent
+	err        error
 }
 
 // NewRadioGroupBuilder creates a new RadioGroupBuilder instance.
@@ -2805,11 +2903,13 @@ func (b *RadioGroupBuilder) SetCustomID(customID string) *RadioGroupBuilder {
 // SetOptions sets all radio options at once.
 func (b *RadioGroupBuilder) SetOptions(options []RadioGroupOption) *RadioGroupBuilder {
 	if len(options) > RadioGroupMaxOptions {
-		panic(
-			"RadioGroup can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"RadioGroup can contain a maximum of "+strconv.Itoa(
 				RadioGroupMaxOptions,
-			) + " options, got " + strconv.Itoa(len(options)),
+			)+" options, got "+strconv.Itoa(len(options)),
 		)
+		return b
 	}
 	b.radioGroup.Options = options
 	return b
@@ -2818,11 +2918,13 @@ func (b *RadioGroupBuilder) SetOptions(options []RadioGroupOption) *RadioGroupBu
 // AddOption adds a single radio option.
 func (b *RadioGroupBuilder) AddOption(option RadioGroupOption) *RadioGroupBuilder {
 	if len(b.radioGroup.Options) >= RadioGroupMaxOptions {
-		panic(
-			"RadioGroup can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"RadioGroup can contain a maximum of "+strconv.Itoa(
 				RadioGroupMaxOptions,
-			) + " options",
+			)+" options",
 		)
+		return b
 	}
 	b.radioGroup.Options = append(b.radioGroup.Options, option)
 	return b
@@ -2841,16 +2943,21 @@ func (b *RadioGroupBuilder) Reset() {
 			ComponentFields: ComponentFields{Type: ComponentTypeRadioGroup},
 		},
 	}
+	b.err = nil
 }
 
-// Build returns the final RadioGroupComponent.
-func (b *RadioGroupBuilder) Build() *RadioGroupComponent {
-	return &b.radioGroup
+// Build returns the final RadioGroupComponent, or the first validation error encountered.
+func (b *RadioGroupBuilder) Build() (*RadioGroupComponent, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	return &b.radioGroup, nil
 }
 
 // CheckboxGroupBuilder helps build a CheckboxGroupComponent with chainable methods.
 type CheckboxGroupBuilder struct {
 	checkboxGroup CheckboxGroupComponent
+	err           error
 }
 
 // NewCheckboxGroupBuilder creates a new CheckboxGroupBuilder instance.
@@ -2877,11 +2984,13 @@ func (b *CheckboxGroupBuilder) SetOptions(
 	options []CheckboxGroupOption,
 ) *CheckboxGroupBuilder {
 	if len(options) > CheckboxGroupMaxOptions {
-		panic(
-			"CheckboxGroup can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"CheckboxGroup can contain a maximum of "+strconv.Itoa(
 				CheckboxGroupMaxOptions,
-			) + " options, got " + strconv.Itoa(len(options)),
+			)+" options, got "+strconv.Itoa(len(options)),
 		)
+		return b
 	}
 	b.checkboxGroup.Options = options
 	return b
@@ -2890,11 +2999,13 @@ func (b *CheckboxGroupBuilder) SetOptions(
 // AddOption adds a single checkbox option.
 func (b *CheckboxGroupBuilder) AddOption(option CheckboxGroupOption) *CheckboxGroupBuilder {
 	if len(b.checkboxGroup.Options) >= CheckboxGroupMaxOptions {
-		panic(
-			"CheckboxGroup can contain a maximum of " + strconv.Itoa(
+		setBuilderErr(
+			&b.err,
+			"CheckboxGroup can contain a maximum of "+strconv.Itoa(
 				CheckboxGroupMaxOptions,
-			) + " options",
+			)+" options",
 		)
+		return b
 	}
 	b.checkboxGroup.Options = append(b.checkboxGroup.Options, option)
 	return b
@@ -2925,11 +3036,15 @@ func (b *CheckboxGroupBuilder) Reset() {
 			ComponentFields: ComponentFields{Type: ComponentTypeCheckboxGroup},
 		},
 	}
+	b.err = nil
 }
 
-// Build returns the final CheckboxGroupComponent.
-func (b *CheckboxGroupBuilder) Build() *CheckboxGroupComponent {
-	return &b.checkboxGroup
+// Build returns the final CheckboxGroupComponent, or the first validation error encountered.
+func (b *CheckboxGroupBuilder) Build() (*CheckboxGroupComponent, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	return &b.checkboxGroup, nil
 }
 
 // CheckboxBuilder helps build a CheckboxComponent with chainable methods.

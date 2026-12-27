@@ -2,6 +2,7 @@ package wumpkit
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,26 +16,27 @@ func TestComponent_BuildersAndBounds(t *testing.T) {
 		SetStyle(ButtonStylePrimary).
 		Build()
 
-	row := NewActionRowBuilder().
+	row, err := NewActionRowBuilder().
 		SetComponent(btn).
 		Build()
+	require.NoError(t, err)
 
 	require.Len(t, row.Components, 1)
 	assert.Equal(t, ComponentTypeActionRow, row.Type)
 
-	assert.Panics(t, func() {
-		rg := NewRadioGroupBuilder().SetCustomID("r")
-		for range RadioGroupMaxOptions + 1 {
-			rg.AddOption(RadioGroupOption{Value: "v", Label: "L"})
-		}
-	})
+	rg := NewRadioGroupBuilder().SetCustomID("r")
+	for range RadioGroupMaxOptions + 1 {
+		rg.AddOption(RadioGroupOption{Value: "v", Label: "L"})
+	}
+	_, err = rg.Build()
+	require.Error(t, err)
 
-	assert.Panics(t, func() {
-		cg := NewCheckboxGroupBuilder().SetCustomID("c")
-		for range CheckboxGroupMaxOptions + 1 {
-			cg.AddOption(CheckboxGroupOption{Value: "v", Label: "L"})
-		}
-	})
+	cg := NewCheckboxGroupBuilder().SetCustomID("c")
+	for range CheckboxGroupMaxOptions + 1 {
+		cg.AddOption(CheckboxGroupOption{Value: "v", Label: "L"})
+	}
+	_, err = cg.Build()
+	require.Error(t, err)
 }
 
 func TestComponent_UnknownFallback(t *testing.T) {
@@ -55,17 +57,39 @@ func TestComponent_UnknownFallback(t *testing.T) {
 }
 
 func TestComponent_AllTypesRoundtrip(t *testing.T) {
+	prioGroup, err := NewRadioGroupBuilder().
+		SetCustomID("prio").
+		AddOption(RadioGroupOption{Value: "low", Label: "Low"}).
+		AddOption(RadioGroupOption{Value: "high", Label: "High", Default: true}).
+		SetRequired(true).
+		Build()
+	require.NoError(t, err)
+
+	topicsGroup, err := NewCheckboxGroupBuilder().
+		SetCustomID("topics").
+		AddOption(CheckboxGroupOption{Value: "bugs", Label: "Bugs"}).
+		SetMinValues(0).
+		SetMaxValues(2).
+		SetRequired(false).
+		Build()
+	require.NoError(t, err)
+
+	actionRow, err := NewActionRowBuilder().SetComponent(
+		NewButtonBuilder().SetCustomID("b1").
+			SetLabel("Go").
+			SetStyle(ButtonStylePrimary).
+			Build(),
+	).Build()
+	require.NoError(t, err)
+
+	strSelect, err := NewStringSelectMenuBuilder().SetCustomID("s1").
+		AddOption(SelectOptionStructure{Label: "A", Value: "a"}).
+		Build()
+	require.NoError(t, err)
+
 	components := []Component{
-		NewActionRowBuilder().SetComponent(
-			NewButtonBuilder().SetCustomID("b1").
-				SetLabel("Go").
-				SetStyle(ButtonStylePrimary).
-				Build(),
-		).
-			Build(),
-		NewStringSelectMenuBuilder().SetCustomID("s1").
-			AddOption(SelectOptionStructure{Label: "A", Value: "a"}).
-			Build(),
+		actionRow,
+		strSelect,
 		NewTextInputBuilder().SetCustomID("t1").SetStyle(TextInputStyleShort).Build(),
 		NewUserSelectMenuBuilder().SetCustomID("u1").SetRequired(true).Build(),
 		NewRoleSelectMenuBuilder().SetCustomID("r1").SetRequired(false).Build(),
@@ -105,22 +129,11 @@ func TestComponent_AllTypesRoundtrip(t *testing.T) {
 			Build(),
 		NewLabelBuilder().
 			SetLabel("priority").
-			SetComponent(NewRadioGroupBuilder().
-				SetCustomID("prio").
-				AddOption(RadioGroupOption{Value: "low", Label: "Low"}).
-				AddOption(RadioGroupOption{Value: "high", Label: "High", Default: true}).
-				SetRequired(true).
-				Build()).
+			SetComponent(prioGroup).
 			Build(),
 		NewLabelBuilder().
 			SetLabel("topics").
-			SetComponent(NewCheckboxGroupBuilder().
-				SetCustomID("topics").
-				AddOption(CheckboxGroupOption{Value: "bugs", Label: "Bugs"}).
-				SetMinValues(0).
-				SetMaxValues(2).
-				SetRequired(false).
-				Build()).
+			SetComponent(topicsGroup).
 			Build(),
 		NewLabelBuilder().
 			SetLabel("agree").
@@ -181,5 +194,38 @@ func TestComponentType_ContextHelpers(t *testing.T) {
 	for _, tc := range tests {
 		assert.Equal(t, tc.message, tc.typ.IsMessageComponent(), "type=%d", tc.typ)
 		assert.Equal(t, tc.modal, tc.typ.IsModalComponent(), "type=%d", tc.typ)
+	}
+}
+
+func TestUnmarshalComponent_NilOnError(t *testing.T) {
+	types := []ComponentType{
+		ComponentTypeActionRow,
+		ComponentTypeButton,
+		ComponentTypeStringSelect,
+		ComponentTypeTextInput,
+		ComponentTypeUserSelect,
+		ComponentTypeRoleSelect,
+		ComponentTypeMentionableSelect,
+		ComponentTypeChannelSelect,
+		ComponentTypeSection,
+		ComponentTypeTextDisplay,
+		ComponentTypeThumbnail,
+		ComponentTypeMediaGallery,
+		ComponentTypeFile,
+		ComponentTypeSeparator,
+		ComponentTypeContainer,
+		ComponentTypeLabel,
+		ComponentTypeFileUpload,
+		ComponentTypeRadioGroup,
+		ComponentTypeCheckboxGroup,
+		ComponentTypeCheckbox,
+		ComponentType(999),
+	}
+
+	for _, typ := range types {
+		payload := fmt.Appendf(nil, `{"type":%d,"id":"bad"}`, typ)
+		comp, err := UnmarshalComponent(payload)
+		assert.Error(t, err, "type=%d", typ)
+		assert.Nil(t, comp, "type=%d", typ)
 	}
 }
