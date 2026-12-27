@@ -18,14 +18,14 @@ import (
 	"github.com/wumpkit/wumpkit"
 )
 
-func createSuccessEmbed() wumpkit.Embed {
+func createSuccessEmbed() (wumpkit.Embed, error) {
 	return wumpkit.NewEmbedBuilder().
 		SetTitle("Task Completed").
 		SetColor(wumpkit.ColorMediumSeaGreen).
 		Build()
 }
 
-func createErrorEmbed() wumpkit.Embed {
+func createErrorEmbed() (wumpkit.Embed, error) {
 	return wumpkit.NewEmbedBuilder().
 		SetTitle("Action Failed").
 		SetColor(wumpkit.ColorRuby).

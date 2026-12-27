@@ -22,7 +22,7 @@ import (
 )
 
 func sendAnnouncementEmbed(ctx context.Context, client *wumpkit.Client, channelID wumpkit.Snowflake) error {
-	embed := wumpkit.NewEmbedBuilder().
+	embed, err := wumpkit.NewEmbedBuilder().
 		SetTitle("Server Update v2.5").
 		SetDescription("The game servers have been upgraded with new community maps.").
 		SetColor(wumpkit.ColorBlurple).
@@ -33,8 +33,11 @@ func sendAnnouncementEmbed(ctx context.Context, client *wumpkit.Client, channelI
 		SetFooter("Broadcast System", "").
 		SetTimestamp(time.Now()).
 		Build()
+	if err != nil {
+		return err
+	}
 
-	_, err := client.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
+	_, err = client.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
 		Embeds: []wumpkit.Embed{embed},
 	})
 	return err
@@ -43,7 +46,7 @@ func sendAnnouncementEmbed(ctx context.Context, client *wumpkit.Client, channelI
 
 ## Reusable Builders
 
-All builders in Wumpkit implement the `ReusableBuilder` interface with a `Reset()` method. If you format multiple embeds inside loops, reuse the builder instance to eliminate unnecessary heap allocations:
+All builders in Wumpkit implement the `ReusableBuilder` interface with a `Reset()` method. Calling `Reset()` clears both the fields and any recorded validation error. If you format multiple embeds inside loops, reuse the builder instance to eliminate unnecessary heap allocations:
 
 ```go
 builder := wumpkit.NewEmbedBuilder()
@@ -51,11 +54,14 @@ builder := wumpkit.NewEmbedBuilder()
 for _, announcement := range announcements {
 	builder.Reset()
 
-	embed := builder.
+	embed, err := builder.
 		SetTitle(announcement.Title).
 		SetDescription(announcement.Body).
 		SetColor(wumpkit.ColorSummerSky).
 		Build()
+	if err != nil {
+		return err
+	}
 
 	// send embed...
 }
@@ -72,3 +78,5 @@ for _, announcement := range announcements {
 - `AddField(name, value string, inline bool)`: Key-value data row
 - `SetFooter(text, iconURL string)`: Small footer text at the bottom
 - `SetTimestamp(time.Time)`: ISO8601 timestamp rendered next to the footer
+- `Build() (Embed, error)`: Returns the built `Embed` or the first validation error encountered (character limits are counted in UTF-8 runes)
+- `Reset()`: Clears the embed state and any recorded validation error so the builder can be reused

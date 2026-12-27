@@ -41,14 +41,17 @@ To post a message through a webhook, call `ExecuteWebhook`. You can customize th
 
 ```go
 func sendAlert(ctx context.Context, client *wumpkit.Client, webhookID wumpkit.Snowflake, token string) error {
-	embed := wumpkit.NewEmbedBuilder().
+	embed, err := wumpkit.NewEmbedBuilder().
 		SetTitle("Deployment Successful").
 		SetDescription("Production build v2.4.0 deployed to all edge nodes.").
 		SetColor(wumpkit.ColorMediumSeaGreen).
 		Build()
+	if err != nil {
+		return err
+	}
 
 	// Wait: true returns the created Message object from Discord
-	_, err := client.ExecuteWebhook(ctx, webhookID, token, wumpkit.ExecuteWebhookOptions{
+	_, err = client.ExecuteWebhook(ctx, webhookID, token, wumpkit.ExecuteWebhookOptions{
 		Username:  "DeployBot",
 		AvatarURL: "https://example.com/deploybot-avatar.png",
 		Embeds:    []wumpkit.Embed{embed},

@@ -35,10 +35,13 @@ func sendStatusCard(ctx context.Context, client *wumpkit.Client, channelID wumpk
 		SetURL("https://example.com/docs").
 		Build()
 
-	section := wumpkit.NewSectionBuilder().
+	section, err := wumpkit.NewSectionBuilder().
 		AddComponent(wumpkit.NewTextDisplayBuilder().SetContent("Need help? Open the docs.").Build()).
 		SetAccessory(docsBtn).
 		Build()
+	if err != nil {
+		return err
+	}
 
 	card := wumpkit.NewContainerBuilder().
 		SetAccentColor(wumpkit.ColorBlurple).

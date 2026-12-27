@@ -34,7 +34,7 @@ import (
 
 func sendColorPicker(ctx context.Context, client *wumpkit.Client, channelID wumpkit.Snowflake) {
 	minVals := 1
-	menu := wumpkit.NewStringSelectMenuBuilder().
+	menu, err := wumpkit.NewStringSelectMenuBuilder().
 		SetCustomID("color_select").
 		SetPlaceholder("Choose your favorite color...").
 		SetMinValues(&minVals).
@@ -60,10 +60,16 @@ func sendColorPicker(ctx context.Context, client *wumpkit.Client, channelID wump
 			},
 		}).
 		Build()
+	if err != nil {
+		return
+	}
 
-	row := wumpkit.NewActionRowBuilder().
+	row, err := wumpkit.NewActionRowBuilder().
 		AddComponent(menu).
 		Build()
+	if err != nil {
+		return
+	}
 
 	_, _ = client.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
 		Content:    "Select your preferred profile color:",

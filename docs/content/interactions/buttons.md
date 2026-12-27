@@ -51,9 +51,12 @@ func sendConfirmationPrompt(ctx context.Context, client *wumpkit.Client, channel
 		SetURL("https://example.com/terms").
 		Build()
 
-	row := wumpkit.NewActionRowBuilder().
+	row, err := wumpkit.NewActionRowBuilder().
 		SetComponent(btnAccept, btnDecline, btnDocs).
 		Build()
+	if err != nil {
+		return
+	}
 
 	_, _ = client.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
 		Content:    "Please review and accept our server terms:",
@@ -94,11 +97,14 @@ If you want the button click to update the message itself (for example, disablin
 
 ```go
 case "terms_accept":
-	disabledRow := wumpkit.NewActionRowBuilder().
+	disabledRow, err := wumpkit.NewActionRowBuilder().
 		SetComponent(
 			wumpkit.NewButtonBuilder().SetCustomID("terms_accept").SetLabel("Accepted").SetStyle(wumpkit.ButtonStyleSuccess).SetDisabled(true).Build(),
 		).
 		Build()
+	if err != nil {
+		return
+	}
 
 	_ = client.UpdateComponentMessage(ctx, in, wumpkit.RespondMessageOptions{
 		Content:    "Terms accepted! You now have access.",

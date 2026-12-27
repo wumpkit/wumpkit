@@ -60,7 +60,7 @@ Tip: Press `/` anywhere on this site to filter the sidebar pages by title or top
 ## All Sections
 
 * [**Getting Started**](getting-started/): Install Go 1.27+, build your first bot, and configure client options.
-* [**Core Concepts**](core-concepts/): Polymorphic interfaces (`Channel`, `Interaction`, `Component`, `ApplicationCommand`, `ApplicationCommandOption`), `any` / `RawMessage` fields, option getters, and builder/dispatcher panics.
+* [**Core Concepts**](core-concepts/): Polymorphic interfaces (`Channel`, `Interaction`, `Component`, `ApplicationCommand`, `ApplicationCommandOption`), `any` / `RawMessage` fields, option getters, and builder validation errors.
 * [**Gateway**](gateway/): WebSocket connections, intents, event handlers, `Old*`/`New*` update diffs, and presence updates.
 * [**State & Caching**](caching/): Cache architecture, `CacheFlags`, message ring buffers, and cache-aside helpers.
 * [**REST API & Rate Limits**](rest/): HTTP requests, `DiscordRestError`, bucket tracking, and Redis stores.

@@ -85,12 +85,15 @@ func sendImageEmbed(ctx context.Context, client *wumpkit.Client, channelID wumpk
 		return
 	}
 
-	embed := wumpkit.NewEmbedBuilder().
+	embed, err := wumpkit.NewEmbedBuilder().
 		SetTitle("Tournament Winner!").
 		SetDescription("Congratulations to our champion!").
 		SetColor(wumpkit.ColorGold).
 		SetImage("attachment://badge.png").
 		Build()
+	if err != nil {
+		return
+	}
 
 	_, _ = client.CreateMessage(ctx, channelID, wumpkit.CreateMessageOptions{
 		Embeds: []wumpkit.Embed{embed},

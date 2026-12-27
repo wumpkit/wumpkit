@@ -15,9 +15,9 @@ This page lists all of them by topic so you can quickly see what type to check a
 * [Interactions](#interactions): the 7 interaction types and `in.Data` helpers
 * [Slash Command Options](#slash-command-options): `opt.Value`, `opt.String()`/`Int()`/`Float()`/`Bool()`/`Snowflake()`, and `*TypeMismatchError`
 * [Application Commands and Options](#application-commands-and-options): `ApplicationCommand`, `ApplicationCommandOption`, and choice `Value`
-* [Components](#components): messages vs. modals, interactive vs. layout, `IsMessageComponent()`/`IsModalComponent()`, and builder limits
+* [Components](#components): messages vs. modals, interactive vs. layout, `IsMessageComponent()`/`IsModalComponent()`, and builder validation errors
 * [Audit Logs](#audit-logs): `AuditLogChange.OldValue`/`NewValue` (`any`), `AuditLog.Threads`, and `AuditLog.ApplicationCommands`
-* [REST, Messages, and Gateway](#rest-messages-and-gateway): `DiscordRestError.Errors`, `Nonce`, raw payloads, `Shard.Send`, and `EmbedBuilder` limits
+* [REST, Messages, and Gateway](#rest-messages-and-gateway): `DiscordRestError.Errors`, `Nonce`, raw payloads, `Shard.Send`, and `EmbedBuilder` validation errors
 
 ---
 
@@ -255,7 +255,7 @@ for _, top := range msg.Components {
 
 ### Component Builder Limits
 
-These builders panic right away if you add more items than Discord allows:
+These builders record the first validation error if you exceed Discord's limits and return it from `Build() (component, error)` instead of panicking (calling `Reset()` clears any recorded error):
 - `ActionRowBuilder`: `SetComponent` / `AddComponent` (> 5 components)
 - `StringSelectMenuBuilder`: `SetOptions` / `AddOption` (> 25 options)
 - `SectionBuilder`: `SetComponents` (< 1 or > 3 components), `AddComponent` (> 3 components)
@@ -393,4 +393,4 @@ A few other places use `any`, `json.RawMessage`, or size limits:
 - **`CreateMessageOptions.Nonce` (`any`)**: Takes an `int` or a `string` (up to 25 chars) if you want to tag a sent message with your own ID.
 - **`GatewayPayload.D` and `WebhookEventBody.Data` (`json.RawMessage`)**: Raw event JSON before Wumpkit decodes it into an event struct.
 - **`Shard.Send(op int, data any)` and `ShardManager.Send(op int, data any)`**: Lets you send a custom Gateway payload directly.
-- **`EmbedBuilder` limit panics**: `SetTitle` (> 256 chars), `SetDescription` (> 4096 chars), `SetFooter` (> 2048 chars), `SetAuthor` (> 256 chars), and `AddField` / `AddBlankField` / `SetFields` (> 25 fields, name > 256 chars, or value > 1024 chars).
+- **`EmbedBuilder` validation errors**: `SetTitle` (> 256 runes), `SetDescription` (> 4096 runes), `SetFooter` (> 2048 runes), `SetAuthor` (> 256 runes), and `AddField` / `AddBlankField` / `SetFields` (> 25 fields, name > 256 runes, or value > 1024 runes). `EmbedBuilder` records the first error and returns it from `Build() (Embed, error)` instead of panicking; calling `Reset()` clears it.

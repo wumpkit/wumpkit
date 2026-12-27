@@ -86,6 +86,8 @@ Every modal input can be wrapped inside a `LabelComponent` (`SetComponent`):
 - **Checkbox Group** (`NewCheckboxGroupBuilder`): multi-select checkbox list (`AddOption`, `SetMinValues`, `SetMaxValues`, `SetRequired`).
 - **Checkbox** (`NewCheckboxBuilder`): standalone boolean toggle (`SetDefault`).
 
+Builders with option limits (`NewStringSelectMenuBuilder`, `NewRadioGroupBuilder`, `NewCheckboxGroupBuilder`) return `(component, error)` from `Build()` instead of panicking.
+
 ## Handling Modal Submissions
 
 When the user submits the form, Discord sends a `*wumpkit.ModalSubmitInteraction`. Use the typed helpers on `modal.Data` to read fields by `custom_id` across both `LabelComponent` and legacy `ActionRowComponent` wrappers:
