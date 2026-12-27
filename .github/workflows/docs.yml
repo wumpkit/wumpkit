@@ -6,7 +6,7 @@ on:
       - master
     paths:
       - 'docs/**'
-      - 'scripts/sync_wiki.go'
+      - 'scripts/sync_wiki.py'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -67,7 +67,7 @@ jobs:
           
           mkdir -p /tmp/wiki
           if git clone "$WIKI_URL" /tmp/wiki; then
-            go run scripts/sync_wiki.go --target /tmp/wiki
+            python3 scripts/sync_wiki.py --target /tmp/wiki
             cd /tmp/wiki
             git add -A
             if git diff-index --quiet HEAD; then
