@@ -2,6 +2,7 @@ package wumpkit
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -184,4 +185,30 @@ func TestChannel_ObfuscatedChannel(t *testing.T) {
 	gc, ok := threadCh.(GuildChannel)
 	require.True(t, ok)
 	assert.True(t, gc.IsObfuscated())
+}
+
+func TestUnmarshalChannel_NilOnError(t *testing.T) {
+	types := []ChannelType{
+		ChannelTypeGuildText,
+		ChannelTypeDM,
+		ChannelTypeGuildVoice,
+		ChannelTypeGroupDM,
+		ChannelTypeGuildCategory,
+		ChannelTypeGuildAnnouncement,
+		ChannelTypeAnnouncementThread,
+		ChannelTypePublicThread,
+		ChannelTypePrivateThread,
+		ChannelTypeGuildStageVoice,
+		ChannelTypeGuildDirectory,
+		ChannelTypeGuildForum,
+		ChannelTypeGuildMedia,
+		ChannelType(999),
+	}
+
+	for _, typ := range types {
+		payload := fmt.Appendf(nil, `{"id":123,"type":%d}`, typ)
+		ch, err := UnmarshalChannel(payload)
+		assert.Error(t, err, "type=%d", typ)
+		assert.Nil(t, ch, "type=%d", typ)
+	}
 }

@@ -1351,42 +1351,78 @@ func UnmarshalChannel(buf []byte) (Channel, error) {
 	switch meta.Type {
 	case ChannelTypeGuildCategory:
 		var c CategoryChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeGuildText:
 		var c TextChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeGuildVoice:
 		var c VoiceChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeGuildAnnouncement:
 		var c AnnouncementChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeGuildStageVoice:
 		var c StageVoiceChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeGuildDirectory:
 		var c DirectoryChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeGuildForum:
 		var c ForumChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeGuildMedia:
 		var c MediaChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeAnnouncementThread,
 		ChannelTypePrivateThread,
 		ChannelTypePublicThread:
 		var c ThreadChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeDM:
 		var c DMChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ChannelTypeGroupDM:
 		var c GroupDMChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	default:
 		var c UnknownChannel
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	}
 }
 

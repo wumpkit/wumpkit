@@ -475,37 +475,70 @@ func UnmarshalApplicationCommandOption(buf []byte) (ApplicationCommandOption, er
 	switch meta.Type {
 	case ApplicationCommandOptionTypeSubCommand:
 		var o ApplicationCommandOptionSubCommand
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeSubCommandGroup:
 		var o ApplicationCommandOptionSubCommand
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeString:
 		var o ApplicationCommandOptionString
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeInteger:
 		var o ApplicationCommandOptionInteger
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeBool:
 		var o ApplicationCommandOptionBool
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeUser:
 		var o ApplicationCommandOptionUser
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeChannel:
 		var o ApplicationCommandOptionChannel
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeRole:
 		var o ApplicationCommandOptionRole
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeMentionable:
 		var o ApplicationCommandOptionMentionable
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeFloat:
 		var o ApplicationCommandOptionFloat
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	case ApplicationCommandOptionTypeAttachment:
 		var o ApplicationCommandOptionAttachment
-		return &o, json.Unmarshal(buf, &o)
+		if err := json.Unmarshal(buf, &o); err != nil {
+			return nil, err
+		}
+		return &o, nil
 	default:
 		return nil, errors.New("unknown application command option type")
 	}
@@ -848,16 +881,28 @@ func UnmarshalApplicationCommand(buf []byte) (ApplicationCommand, error) {
 	switch meta.Type {
 	case ApplicationCommandTypeChatInput:
 		var c ChatInputCommand
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ApplicationCommandTypeUser:
 		var c ApplicationUserCommand
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ApplicationCommandTypeMessage:
 		var c ApplicationMessageCommand
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	case ApplicationCommandTypePrimaryEntryPoint:
 		var c ApplicationEntryPointCommand
-		return &c, json.Unmarshal(buf, &c)
+		if err := json.Unmarshal(buf, &c); err != nil {
+			return nil, err
+		}
+		return &c, nil
 	default:
 		return nil, errors.New("unknown application command type")
 	}

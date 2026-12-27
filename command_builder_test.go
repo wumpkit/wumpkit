@@ -15,6 +15,7 @@ package wumpkit
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,4 +85,41 @@ func TestContextMenuCommandBuilders(t *testing.T) {
 	require.NotNil(t, msgCmd)
 	assert.Equal(t, "Report Message", msgCmd.Name)
 	assert.Equal(t, ApplicationCommandTypeMessage, msgCmd.Type)
+}
+
+func TestUnmarshalApplicationCommandAndOption_NilOnError(t *testing.T) {
+	cmdTypes := []ApplicationCommandType{
+		ApplicationCommandTypeChatInput,
+		ApplicationCommandTypeUser,
+		ApplicationCommandTypeMessage,
+		ApplicationCommandTypePrimaryEntryPoint,
+		ApplicationCommandType(999),
+	}
+	for _, typ := range cmdTypes {
+		payload := fmt.Appendf(nil, `{"type":%d,"id":123}`, typ)
+		cmd, err := UnmarshalApplicationCommand(payload)
+		assert.Error(t, err, "cmd type=%d", typ)
+		assert.Nil(t, cmd, "cmd type=%d", typ)
+	}
+
+	optTypes := []ApplicationCommandOptionType{
+		ApplicationCommandOptionTypeSubCommand,
+		ApplicationCommandOptionTypeSubCommandGroup,
+		ApplicationCommandOptionTypeString,
+		ApplicationCommandOptionTypeInteger,
+		ApplicationCommandOptionTypeBool,
+		ApplicationCommandOptionTypeUser,
+		ApplicationCommandOptionTypeChannel,
+		ApplicationCommandOptionTypeRole,
+		ApplicationCommandOptionTypeMentionable,
+		ApplicationCommandOptionTypeFloat,
+		ApplicationCommandOptionTypeAttachment,
+		ApplicationCommandOptionType(999),
+	}
+	for _, typ := range optTypes {
+		payload := fmt.Appendf(nil, `{"type":%d,"name":123}`, typ)
+		opt, err := UnmarshalApplicationCommandOption(payload)
+		assert.Error(t, err, "opt type=%d", typ)
+		assert.Nil(t, opt, "opt type=%d", typ)
+	}
 }
