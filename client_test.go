@@ -217,3 +217,19 @@ func TestClient_ComputePermissionsHierarchy(t *testing.T) {
 	admin := Member{GuildID: guildID, ID: 77, RoleIDs: []Snowflake{roleAdmin}}
 	assert.Equal(t, PermissionAll, client.ComputeChannelPermissions(ctx, admin, ch))
 }
+
+func TestClient_OptionsNoFatalOnNilOrEmpty(t *testing.T) {
+	opts := []ClientOption{
+		WithToken(""),
+		WithCacheManager(nil),
+		WithShardManager(nil),
+		WithLogger(slog.New(slog.DiscardHandler)),
+	}
+	client := New(context.Background(), opts...)
+	require.NotNil(t, client)
+	require.NotNil(t, client.CacheManager)
+	require.NotNil(t, client.shardManager)
+
+	err := client.StartGateway()
+	require.ErrorContains(t, err, "bot token is required")
+}

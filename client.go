@@ -19,7 +19,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -79,8 +78,8 @@ type clientConfig struct {
 	webhookEventsConfig WebhookEventsConfig
 }
 
-// clientOption defines a function used to configure Client initialization during creation.
-type clientOption func(*clientConfig)
+// ClientOption defines a function used to configure Client initialization during creation.
+type ClientOption func(*clientConfig)
 
 /*****************************
  *       Options
@@ -93,14 +92,10 @@ type clientOption func(*clientConfig)
 //	y := wumpkit.New(ctx, wumpkit.WithToken("your_bot_token"))
 //
 // Notes:
-//   - Logs fatal and exits if token is empty or obviously invalid (< 50 chars).
 //   - Removes "Bot " prefix automatically if provided.
 //
 // Warning: Never share your bot token publicly.
-func WithToken(token string) clientOption {
-	if token == "" {
-		log.Fatal("WithToken: token must not be empty")
-	}
+func WithToken(token string) ClientOption {
 	token = cleanGatewayToken(token)
 	return func(cfg *clientConfig) {
 		cfg.token = token
@@ -114,7 +109,7 @@ func WithToken(token string) clientOption {
 //	y := wumpkit.New(ctx, wumpkit.WithLogger(myLogger))
 //
 // If nil is provided or option omitted, slog is used by default.
-func WithLogger(logger Logger) clientOption {
+func WithLogger(logger Logger) ClientOption {
 	return func(cfg *clientConfig) {
 		if logger != nil {
 			cfg.logger = logger
@@ -126,68 +121,67 @@ func WithLogger(logger Logger) clientOption {
 //
 // Usage:
 //
-//	y := wumpkit.New(wumpkit.WithCacheManager(myCacheManager))
+//	y := wumpkit.New(ctx, wumpkit.WithCacheManager(myCacheManager))
 //
-// Logs fatal and exits if cacheManager is nil.
-func WithCacheManager(cacheManager CacheManager) clientOption {
-	if cacheManager == nil {
-		log.Fatal("WithCacheManager: cacheManager must not be nil")
-	}
+// If nil is provided or option omitted, InMemoryCacheManager is used by default.
+func WithCacheManager(cacheManager CacheManager) ClientOption {
 	return func(cfg *clientConfig) {
-		cfg.cacheManager = cacheManager
+		if cacheManager != nil {
+			cfg.cacheManager = cacheManager
+		}
 	}
 }
 
 // WithShardManager sets a pre-configured or custom ShardManager instance on the client.
-func WithShardManager(sm *ShardManager) clientOption {
-	if sm == nil {
-		log.Fatal("WithShardManager: shardManager must not be nil")
-	}
+// If nil is provided, a default ShardManager is created.
+func WithShardManager(sm *ShardManager) ClientOption {
 	return func(cfg *clientConfig) {
-		cfg.shardManager = sm
+		if sm != nil {
+			cfg.shardManager = sm
+		}
 	}
 }
 
 // WithRequesterConfig sets the configuration for the HTTP requester.
-func WithRequesterConfig(config RequesterConfig) clientOption {
+func WithRequesterConfig(config RequesterConfig) ClientOption {
 	return func(cfg *clientConfig) {
 		cfg.requesterConfig = config
 	}
 }
 
 // WithRESTConfig is an alias for WithRequesterConfig.
-func WithRESTConfig(config RequesterConfig) clientOption {
+func WithRESTConfig(config RequesterConfig) ClientOption {
 	return WithRequesterConfig(config)
 }
 
 // WithShardManagerConfig sets the configuration for the ShardManager and Gateway connections.
-func WithShardManagerConfig(config ShardManagerConfig) clientOption {
+func WithShardManagerConfig(config ShardManagerConfig) ClientOption {
 	return func(cfg *clientConfig) {
 		cfg.shardManagerConfig = config
 	}
 }
 
 // WithGatewayConfig is an alias for WithShardManagerConfig.
-func WithGatewayConfig(config ShardManagerConfig) clientOption {
+func WithGatewayConfig(config ShardManagerConfig) ClientOption {
 	return WithShardManagerConfig(config)
 }
 
 // WithDispatcherConfig sets the configuration for the event dispatcher.
-func WithDispatcherConfig(config DispatcherConfig) clientOption {
+func WithDispatcherConfig(config DispatcherConfig) ClientOption {
 	return func(cfg *clientConfig) {
 		cfg.dispatcherConfig = config
 	}
 }
 
 // WithCacheConfig sets the configuration for the cache manager.
-func WithCacheConfig(config CacheConfig) clientOption {
+func WithCacheConfig(config CacheConfig) ClientOption {
 	return func(cfg *clientConfig) {
 		cfg.cacheConfig = config
 	}
 }
 
 // WithWebhookEventsConfig sets the configuration for the Webhook Events HTTP server.
-func WithWebhookEventsConfig(config WebhookEventsConfig) clientOption {
+func WithWebhookEventsConfig(config WebhookEventsConfig) ClientOption {
 	return func(cfg *clientConfig) {
 		cfg.webhookEventsConfig = config
 	}
@@ -215,7 +209,7 @@ func WithWebhookEventsConfig(config WebhookEventsConfig) clientOption {
 //   - Gateway: DefaultShardManagerConfig() (Intents: Guilds | GuildMessages | GuildMembers, Compression: zlib-stream)
 //   - Cache: Default InMemoryCacheManager with all flags enabled
 //   - REST: DefaultRequesterConfig() (BaseURL: "https://discord.com/api/v10", MaxRetries: 3)
-func New(ctx context.Context, options ...clientOption) *Client {
+func New(ctx context.Context, options ...ClientOption) *Client {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -301,6 +295,10 @@ type GatewayStartOption func(*ShardManager)
 // StartGateway initializes internal components and connects shards to Discord Gateway.
 // Blocks until client context is cancelled or Shutdown() is called.
 func (c *Client) StartGateway(options ...GatewayStartOption) error {
+	if c.token == "" {
+		return errors.New("cannot start Gateway client: bot token is required")
+	}
+
 	for _, opt := range options {
 		opt(c.shardManager)
 	}

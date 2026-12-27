@@ -149,7 +149,7 @@ func (w WebhookEvent) IsExclusive() bool {
 // Usage:
 //
 //	bot := wumpkit.New(ctx, wumpkit.WithToken(token), wumpkit.WithPublicKey("your_public_key_hex"))
-func WithPublicKey(publicKeyHex string) clientOption {
+func WithPublicKey(publicKeyHex string) ClientOption {
 	publicKeyHex = strings.TrimSpace(publicKeyHex)
 	return func(cfg *clientConfig) {
 		cfg.publicKey = publicKeyHex
@@ -158,7 +158,7 @@ func WithPublicKey(publicKeyHex string) clientOption {
 }
 
 // WithWebhookEventsPublicKey is an explicit alias for WithPublicKey.
-func WithWebhookEventsPublicKey(publicKeyHex string) clientOption {
+func WithWebhookEventsPublicKey(publicKeyHex string) ClientOption {
 	return WithPublicKey(publicKeyHex)
 }
 
