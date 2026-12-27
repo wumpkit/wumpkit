@@ -48,12 +48,16 @@ func main() {
 		if event.Message.Content == "!ping" {
 			latency := bot.ShardManager().AverageLatency()
 
-			embed := wumpkit.NewEmbedBuilder().
+			embed, err := wumpkit.NewEmbedBuilder().
 				SetTitle("Pong").
 				SetDescription(fmt.Sprintf("Heartbeat Latency: **%v**", latency)).
 				SetColor(wumpkit.ColorSummerSky).
 				SetTimestamp(time.Now()).
 				Build()
+			if err != nil {
+				logger.Error("failed building pong embed", "error", err)
+				return
+			}
 
 			button := wumpkit.NewButtonBuilder().
 				SetCustomID("ping_again").
@@ -61,11 +65,15 @@ func main() {
 				SetStyle(wumpkit.ButtonStylePrimary).
 				Build()
 
-			row := wumpkit.NewActionRowBuilder().
+			row, err := wumpkit.NewActionRowBuilder().
 				SetComponent(button).
 				Build()
+			if err != nil {
+				logger.Error("failed building action row", "error", err)
+				return
+			}
 
-			_, err := bot.CreateMessage(ctx, event.Message.ChannelID, wumpkit.CreateMessageOptions{
+			_, err = bot.CreateMessage(ctx, event.Message.ChannelID, wumpkit.CreateMessageOptions{
 				Embeds:     []wumpkit.Embed{embed},
 				Components: []wumpkit.LayoutComponent{row},
 			})
@@ -79,12 +87,16 @@ func main() {
 		if in, ok := event.Interaction.(*wumpkit.ComponentInteraction); ok {
 			latency := bot.ShardManager().AverageLatency()
 
-			embed := wumpkit.NewEmbedBuilder().
+			embed, err := wumpkit.NewEmbedBuilder().
 				SetTitle("Pong (Refreshed)").
 				SetDescription(fmt.Sprintf("Heartbeat Latency: **%v**", latency)).
 				SetColor(wumpkit.ColorMediumSeaGreen).
 				SetTimestamp(time.Now()).
 				Build()
+			if err != nil {
+				logger.Error("failed building refreshed pong embed", "error", err)
+				return
+			}
 
 			_ = bot.UpdateComponentMessage(ctx, in, wumpkit.RespondMessageOptions{
 				Embeds: []wumpkit.Embed{embed},

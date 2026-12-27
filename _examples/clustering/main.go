@@ -127,7 +127,7 @@ func main() {
 
 		if event.Message.Content == "!cluster" {
 			guildShardID := event.Message.GuildID.GuildShardID(totalShards)
-			embed := wumpkit.NewEmbedBuilder().
+			embed, err := wumpkit.NewEmbedBuilder().
 				SetTitle("Cluster Diagnostics").
 				SetDescription(fmt.Sprintf(
 					"Cluster ID: %d / %d\n"+
@@ -141,6 +141,10 @@ func main() {
 				SetColor(wumpkit.ColorSummerSky).
 				SetTimestamp(time.Now()).
 				Build()
+			if err != nil {
+				log.Printf("[Cluster %d] Failed to build embed: %v", clusterID, err)
+				return
+			}
 
 			_, _ = bot.CreateMessage(ctx, event.Message.ChannelID, wumpkit.CreateMessageOptions{
 				Embeds: []wumpkit.Embed{embed},

@@ -41,7 +41,7 @@ func main() {
 			guildShardID := event.Message.GuildID.GuildShardID(bot.TotalShards())
 			avgLatency := bot.ShardManager().AverageLatency()
 
-			embed := wumpkit.NewEmbedBuilder().
+			embed, err := wumpkit.NewEmbedBuilder().
 				SetTitle("Shard Diagnostics").
 				SetDescription(fmt.Sprintf(
 					"Guild Shard ID: %d\n"+
@@ -56,6 +56,10 @@ func main() {
 				SetColor(wumpkit.ColorSummerSky).
 				SetTimestamp(time.Now()).
 				Build()
+			if err != nil {
+				log.Printf("Failed to build embed: %v", err)
+				return
+			}
 
 			_, _ = bot.CreateMessage(ctx, event.Message.ChannelID, wumpkit.CreateMessageOptions{
 				Embeds: []wumpkit.Embed{embed},

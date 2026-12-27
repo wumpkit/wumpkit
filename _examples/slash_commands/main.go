@@ -122,13 +122,17 @@ func handleSlashCommand(
 			desc += fmt.Sprintf("\n%s: %s", wumpkit.InlineCode("Topic"), topic)
 		}
 
-		embed := wumpkit.NewEmbedBuilder().
+		embed, err := wumpkit.NewEmbedBuilder().
 			SetTitle("User Information").
 			SetDescription(desc).
 			SetThumbnail(target.AvatarURL()).
 			SetColor(wumpkit.ColorSummerSky).
 			SetTimestamp(time.Now()).
 			Build()
+		if err != nil {
+			log.Printf("Failed to build embed: %v", err)
+			return
+		}
 
 		_, _ = bot.EditOriginalInteractionResponse(
 			ctx,

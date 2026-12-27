@@ -80,7 +80,7 @@ func main() {
 				guildName = guild.Name
 			}
 
-			embed := wumpkit.NewEmbedBuilder().
+			embed, err := wumpkit.NewEmbedBuilder().
 				SetTitle("Redis Distributed Cache Statistics").
 				SetDescription(fmt.Sprintf(
 					"Current Guild: %s\n"+
@@ -92,6 +92,10 @@ func main() {
 				SetColor(wumpkit.ColorMediumSeaGreen).
 				SetTimestamp(time.Now()).
 				Build()
+			if err != nil {
+				log.Printf("Failed to build embed: %v", err)
+				return
+			}
 
 			_, _ = bot.CreateMessage(ctx, event.Message.ChannelID, wumpkit.CreateMessageOptions{
 				Embeds: []wumpkit.Embed{embed},

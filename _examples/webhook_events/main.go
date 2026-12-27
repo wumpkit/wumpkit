@@ -51,12 +51,16 @@ func main() {
 		case *wumpkit.ChatInputCommandInteraction:
 			switch cmd.Data.Name {
 			case "ping":
-				embed := wumpkit.NewEmbedBuilder().
+				embed, err := wumpkit.NewEmbedBuilder().
 					SetTitle("Pong! 🏓").
 					SetDescription("Hello from Discord **Webhook Events**! No Gateway WebSocket connection needed.").
 					SetColor(wumpkit.ColorMediumSeaGreen).
 					SetTimestamp(time.Now()).
 					Build()
+				if err != nil {
+					log.Printf("Failed to build embed: %v", err)
+					return
+				}
 
 				_ = bot.RespondEmbeds(ctx, cmd, []wumpkit.Embed{embed})
 
