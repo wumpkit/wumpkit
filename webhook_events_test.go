@@ -275,16 +275,14 @@ func TestWebhookEventsHandler_ConcurrentAndOversizedBody(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 10 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"type":0}`))
 			req.Header.Set("X-Signature-Ed25519", strings.Repeat("00", 64))
 			req.Header.Set("X-Signature-Timestamp", "1")
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusUnauthorized, rec.Code)
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -298,4 +296,49 @@ func TestWebhookEventsHandler_ConcurrentAndOversizedBody(t *testing.T) {
 	bigRec := httptest.NewRecorder()
 	handler.ServeHTTP(bigRec, bigReq)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, bigRec.Code)
+}
+
+func TestWebhookEventsHandler_MalformedWebhookEnvelopeAndEmptyData(t *testing.T) {
+	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+
+	client := wumpkit.New(
+		context.Background(),
+		wumpkit.WithToken("dummy_test_token"),
+		wumpkit.WithPublicKey(hex.EncodeToString(pubKey)),
+	)
+	var dispatched atomic.Bool
+	client.OnApplicationAuthorized(func(ctx context.Context, e wumpkit.ApplicationAuthorizedEvent) {
+		dispatched.Store(true)
+	})
+	handler := client.WebhookEventsHandler()
+
+	sign := func(body []byte, ts string) (string, string) {
+		msg := append([]byte(ts), body...)
+		return ts, hex.EncodeToString(ed25519.Sign(privKey, msg))
+	}
+
+	// type: 1 with event: null must return 400 (never fall through to interaction PING 200 {"type":1})
+	badBody := []byte(`{"version":1,"application_id":"123","type":1,"event":null}`)
+	ts, sig := sign(badBody, "1700000010")
+	req := httptest.NewRequest(http.MethodPost, "/events", bytes.NewReader(badBody))
+	req.Header.Set("X-Signature-Ed25519", sig)
+	req.Header.Set("X-Signature-Timestamp", ts)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// event with empty/missing data must NOT dispatch raw outer wrapper body
+	emptyDataBody := []byte(
+		`{"version":1,"application_id":"123","type":1,"event":{"type":"APPLICATION_AUTHORIZED","timestamp":"2024-10-18T14:42:53Z"}}`,
+	)
+	ts, sig = sign(emptyDataBody, "1700000011")
+	req = httptest.NewRequest(http.MethodPost, "/events", bytes.NewReader(emptyDataBody))
+	req.Header.Set("X-Signature-Ed25519", sig)
+	req.Header.Set("X-Signature-Timestamp", ts)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	time.Sleep(50 * time.Millisecond)
+	assert.False(t, dispatched.Load())
 }

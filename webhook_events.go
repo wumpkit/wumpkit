@@ -14,6 +14,7 @@
 package wumpkit
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -164,7 +165,37 @@ func WithWebhookEventsPublicKey(publicKeyHex string) ClientOption {
 
 // PublicKey returns the application public key configured on the client.
 func (c *Client) PublicKey() string {
+	c.publicKeyMu.RLock()
+	defer c.publicKeyMu.RUnlock()
 	return c.publicKey
+}
+
+func (c *Client) getWebhookPublicKey() ed25519.PublicKey {
+	c.publicKeyMu.RLock()
+	if len(c.publicKeyBytes) == ed25519.PublicKeySize {
+		key := append(ed25519.PublicKey(nil), c.publicKeyBytes...)
+		c.publicKeyMu.RUnlock()
+		return key
+	}
+	rawKey := c.publicKey
+	c.publicKeyMu.RUnlock()
+
+	if rawKey == "" {
+		return nil
+	}
+	b, err := hex.DecodeString(rawKey)
+	if err != nil || len(b) != ed25519.PublicKeySize {
+		return nil
+	}
+
+	parsed := ed25519.PublicKey(b)
+	c.publicKeyMu.Lock()
+	if c.publicKey == rawKey && len(c.publicKeyBytes) != ed25519.PublicKeySize {
+		c.publicKeyBytes = parsed
+	}
+	key := append(ed25519.PublicKey(nil), parsed...)
+	c.publicKeyMu.Unlock()
+	return key
 }
 
 // VerifyWebhookEvent verifies an incoming Discord Webhook Event request using ED25519 cryptography.
@@ -238,30 +269,8 @@ func (c *Client) WebhookEventsHandler() http.Handler {
 			return
 		}
 
-		const maxWebhookBodySize = 10 << 20
-		r.Body = http.MaxBytesReader(w, r.Body, maxWebhookBodySize)
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			http.Error(w, "failed reading body", http.StatusBadRequest)
-			return
-		}
-
-		// verify signature using immutable key copy to avoid concurrent writes across requests
-		pubKey := c.publicKeyBytes
-		if len(pubKey) != ed25519.PublicKeySize && c.publicKey != "" {
-			if b, err := hex.DecodeString(
-				c.publicKey,
-			); err == nil &&
-				len(b) == ed25519.PublicKeySize {
-				pubKey = ed25519.PublicKey(b)
-			}
-		}
-
+		// check public key configuration before reading potentially large request bodies
+		pubKey := c.getWebhookPublicKey()
 		if len(pubKey) != ed25519.PublicKeySize {
 			if c.logger != nil {
 				c.logger.Error(
@@ -276,8 +285,26 @@ func (c *Client) WebhookEventsHandler() http.Handler {
 			return
 		}
 
+		const maxWebhookBodySize = 10 << 20
+		r.Body = http.MaxBytesReader(w, r.Body, maxWebhookBodySize)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "failed reading body", http.StatusBadRequest)
+			return
+		}
+
 		if !VerifyWebhookEventWithKey(pubKey, timestamp, body, signature) {
 			http.Error(w, "invalid request signature", http.StatusUnauthorized)
+			return
+		}
+
+		var rawTop map[string]json.RawMessage
+		if err := json.Unmarshal(body, &rawTop); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
 			return
 		}
 
@@ -288,31 +315,43 @@ func (c *Client) WebhookEventsHandler() http.Handler {
 			Type          int               `json:"type"`
 			Event         *WebhookEventBody `json:"event,omitempty"`
 		}
-		if err := json.Unmarshal(
-			body,
-			&webhookPayload,
-		); err == nil && webhookPayload.Version == 1 &&
-			webhookPayload.ApplicationID != 0 {
-			// discord webhook event
-			if webhookPayload.Type == int(WebhookEventTypePing) {
-				// ping for webhook events responds with 204 No Content
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-
-			if webhookPayload.Type == int(WebhookEventTypeEvent) && webhookPayload.Event != nil {
-				// dispatch specific event type to dispatcher
-				if c.dispatcher != nil {
-					payloadData := webhookPayload.Event.Data
-					if len(payloadData) == 0 {
-						payloadData = body
+		_, hasEventField := rawTop["event"]
+		if err := json.Unmarshal(body, &webhookPayload); err == nil {
+			isWebhookEnvelope := hasEventField ||
+				(webhookPayload.Version == 1 && webhookPayload.ApplicationID != 0 && webhookPayload.Type == int(WebhookEventTypePing))
+			if isWebhookEnvelope {
+				if webhookPayload.Type == int(WebhookEventTypePing) {
+					if webhookPayload.Version != 1 || webhookPayload.ApplicationID == 0 {
+						http.Error(w, "invalid webhook event payload", http.StatusBadRequest)
+						return
 					}
-					c.Dispatch(-1, webhookPayload.Event.Type, payloadData)
+					// ping for webhook events responds with 204 No Content
+					w.WriteHeader(http.StatusNoContent)
+					return
 				}
-				// webhook events acknowledge with 204 No Content
-				w.WriteHeader(http.StatusNoContent)
+
+				if webhookPayload.Type == int(WebhookEventTypeEvent) &&
+					webhookPayload.Version == 1 &&
+					webhookPayload.ApplicationID != 0 &&
+					webhookPayload.Event != nil &&
+					webhookPayload.Event.Type != "" {
+					if c.dispatcher != nil {
+						payloadData := bytes.TrimSpace(webhookPayload.Event.Data)
+						if len(payloadData) > 0 && !bytes.Equal(payloadData, []byte("null")) {
+							c.Dispatch(-1, webhookPayload.Event.Type, payloadData)
+						}
+					}
+					// webhook events acknowledge with 204 No Content
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+
+				http.Error(w, "invalid webhook event payload", http.StatusBadRequest)
 				return
 			}
+		} else if hasEventField {
+			http.Error(w, "invalid webhook event payload", http.StatusBadRequest)
+			return
 		}
 
 		// check for Discord HTTP Interaction payload structure
@@ -437,22 +476,39 @@ func (c *Client) StartWebhookEvents(addr string, options ...WebhookEventsStartOp
 	}
 	defer c.isWebhookEventsRunning.Store(false)
 
-	cfg := DefaultWebhookEventsConfig()
-	if c.publicKey != "" {
-		cfg.PublicKey = c.publicKey
+	cfg := c.webhookEventsConfig
+	defaults := DefaultWebhookEventsConfig()
+	if cfg.Path == "" {
+		cfg.Path = defaults.Path
+	}
+	if cfg.ReadTimeout == 0 {
+		cfg.ReadTimeout = defaults.ReadTimeout
+	}
+	if cfg.WriteTimeout == 0 {
+		cfg.WriteTimeout = defaults.WriteTimeout
+	}
+	if cfg.IdleTimeout == 0 {
+		cfg.IdleTimeout = defaults.IdleTimeout
+	}
+	if cfg.PublicKey == "" {
+		cfg.PublicKey = c.PublicKey()
 	}
 	for _, opt := range options {
-		opt(&cfg)
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
 
 	if cfg.PublicKey != "" {
-		c.publicKey = cfg.PublicKey
-		if b, err := hex.DecodeString(
-			cfg.PublicKey,
-		); err == nil &&
-			len(b) == ed25519.PublicKeySize {
-			c.publicKeyBytes = ed25519.PublicKey(b)
+		trimmed := strings.TrimSpace(cfg.PublicKey)
+		var parsed ed25519.PublicKey
+		if b, err := hex.DecodeString(trimmed); err == nil && len(b) == ed25519.PublicKeySize {
+			parsed = ed25519.PublicKey(b)
 		}
+		c.publicKeyMu.Lock()
+		c.publicKey = trimmed
+		c.publicKeyBytes = parsed
+		c.publicKeyMu.Unlock()
 	}
 
 	mux := http.NewServeMux()
@@ -517,7 +573,7 @@ func (c *Client) StartWebhookEventsWithSignals(
 	case err := <-errChan:
 		return err
 	case <-sigCtx.Done():
-		if c.logger != nil {
+		if c.ctx.Err() == nil && c.logger != nil {
 			c.logger.Info("OS signal received, shutting down webhook events server")
 		}
 		c.Shutdown()
