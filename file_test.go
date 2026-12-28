@@ -45,6 +45,22 @@ func TestFile_Download(t *testing.T) {
 	assert.FileExists(t, savedPath)
 }
 
+func TestFile_Download_PathTraversalRejected(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method, "DownloadFile should issue a single GET request")
+		w.Header().Set("Content-Type", "image/png")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write(decodeBase64(base64Png))
+	}))
+	defer server.Close()
+
+	tempDir := t.TempDir()
+	for _, badName := range []string{"", ".", "..", "../escape.png", "sub/file.png", `..\escape.png`} {
+		_, err := DownloadFile(context.Background(), server.URL, badName, tempDir)
+		assert.Error(t, err, "expected path traversal rejection for baseName=%q", badName)
+	}
+}
+
 func TestFile_NewImageFile(t *testing.T) {
 	imgPath := filepath.Join(t.TempDir(), "test.png")
 	err := os.WriteFile(imgPath, decodeBase64(base64Png), 0o644)

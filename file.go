@@ -27,11 +27,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 )
+
+const maxImageFileSize = 25 << 20 // 25 MiB
+
+var downloadHTTPClient = &http.Client{
+	Timeout: 30 * time.Second,
+}
 
 // File represents a file to be uploaded to Discord in multipart requests.
 type File struct {
@@ -90,54 +97,75 @@ func DownloadFile(ctx context.Context, url, baseName, dir string) (string, error
 		return "", errors.New("URL is empty")
 	}
 
-	reqHead, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	sanitizedBase := filepath.Base(baseName)
+	if baseName == "" || sanitizedBase == "" || sanitizedBase == "." || sanitizedBase == ".." ||
+		sanitizedBase != baseName || strings.Contains(baseName, "\\") {
+		return "", fmt.Errorf("invalid base name %q", baseName)
+	}
+
+	cleanDir := filepath.Clean(dir)
+	absDir, err := filepath.Abs(cleanDir)
 	if err != nil {
-		return "", fmt.Errorf("failed to create head request: %w", err)
+		return "", fmt.Errorf("failed to resolve directory: %w", err)
 	}
-	resp, err := http.DefaultClient.Do(reqHead)
-	if err != nil {
-		return "", fmt.Errorf("failed to fetch headers: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("failed to fetch headers: status %d", resp.StatusCode)
-	}
-
-	contentType := cmp.Or(resp.Header.Get("Content-Type"), "application/octet-stream")
-
-	exts, err := mime.ExtensionsByType(contentType)
-	if err != nil || len(exts) == 0 {
-		exts = []string{filepath.Ext(baseName)}
-	}
-	ext := exts[0]
-
-	name := strings.TrimSuffix(baseName, filepath.Ext(baseName))
-	finalName := name + ext
-	fullPath := filepath.Join(dir, finalName)
 
 	reqGet, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create get request: %w", err)
 	}
-	respGet, err := http.DefaultClient.Do(reqGet)
+	respGet, err := downloadHTTPClient.Do(reqGet)
 	if err != nil {
+		if respGet != nil && respGet.Body != nil {
+			_ = respGet.Body.Close()
+		}
 		return "", fmt.Errorf("failed to fetch file: %w", err)
 	}
 	defer func() { _ = respGet.Body.Close() }()
 
-	if respGet.StatusCode != http.StatusOK {
+	if respGet.StatusCode < 200 || respGet.StatusCode >= 300 {
 		return "", fmt.Errorf("failed to fetch file: status %d", respGet.StatusCode)
+	}
+
+	contentType := cmp.Or(respGet.Header.Get("Content-Type"), "application/octet-stream")
+
+	exts, err := mime.ExtensionsByType(contentType)
+	if err != nil || len(exts) == 0 || strings.ContainsAny(exts[0], "/\\") {
+		exts = []string{filepath.Ext(sanitizedBase)}
+	}
+	ext := exts[0]
+
+	name := strings.TrimSuffix(sanitizedBase, filepath.Ext(sanitizedBase))
+	finalName := name + ext
+	if finalName == "" || finalName == "." || finalName == ".." ||
+		strings.ContainsAny(finalName, "/\\") {
+		return "", fmt.Errorf("invalid destination filename %q", finalName)
+	}
+
+	fullPath := filepath.Join(cleanDir, finalName)
+	absPath, err := filepath.Abs(fullPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve destination path: %w", err)
+	}
+	rel, err := filepath.Rel(absDir, absPath)
+	if err != nil || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("destination path escapes target directory: %q", finalName)
 	}
 
 	outFile, err := os.Create(fullPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to create file: %w", err)
 	}
-	defer func() { _ = outFile.Close() }()
 
-	_, err = io.Copy(outFile, respGet.Body)
-	if err != nil {
+	if _, err = io.Copy(outFile, respGet.Body); err != nil {
+		_ = outFile.Close()
+		_ = os.Remove(fullPath)
 		return "", fmt.Errorf("failed to write file: %w", err)
+	}
+
+	if err = outFile.Close(); err != nil {
+		_ = os.Remove(fullPath)
+		return "", fmt.Errorf("failed to close file: %w", err)
 	}
 
 	return fullPath, nil
@@ -150,9 +178,29 @@ type Base64Image = string
 //
 // Example output: "data:image/png;base64,<base64-encoded-bytes>"
 func NewImageFile(path string) (Base64Image, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("open file: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat file: %w", err)
+	}
+	if info.IsDir() {
+		return "", errors.New("path is a directory")
+	}
+	if info.Size() > maxImageFileSize {
+		return "", fmt.Errorf("image file exceeds maximum size of %d bytes", maxImageFileSize)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxImageFileSize+1))
 	if err != nil {
 		return "", fmt.Errorf("read file: %w", err)
+	}
+	if len(data) > maxImageFileSize {
+		return "", fmt.Errorf("image file exceeds maximum size of %d bytes", maxImageFileSize)
 	}
 
 	mimeType := http.DetectContentType(data)
