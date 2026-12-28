@@ -126,14 +126,10 @@ func TestRedisCacheManager_CRUD(t *testing.T) {
 
 	// 4. channel
 	ch := &wumpkit.TextChannel{
-		GuildChannelFields: wumpkit.GuildChannelFields{
-			ChannelFields: wumpkit.ChannelFields{
-				ID:   channelID,
-				Type: wumpkit.ChannelTypeGuildText,
-			},
-			GuildID: guildID,
-			Name:    "redis-general",
-		},
+		ID:      channelID,
+		Type:    wumpkit.ChannelTypeGuildText,
+		GuildID: guildID,
+		Name:    "redis-general",
 	}
 	cm.AddChannel(ctx, ch)
 	assert.True(t, cm.HasChannel(ctx, channelID))
@@ -459,17 +455,11 @@ func TestRedisCacheManager_GetChannelNilContext(t *testing.T) {
 	defer cm.Close()
 
 	ch := &wumpkit.TextChannel{
-		GuildChannelFields: wumpkit.GuildChannelFields{
-			ChannelFields: wumpkit.ChannelFields{
-				ID:   1001,
-				Type: wumpkit.ChannelTypeGuildText,
-			},
-			GuildID: 2002,
-			Name:    "general",
-		},
-		GuildMessageChannelFields: wumpkit.GuildMessageChannelFields{
-			RateLimitPerUser: 15 * time.Second,
-		},
+		ID:               1001,
+		Type:             wumpkit.ChannelTypeGuildText,
+		GuildID:          2002,
+		Name:             "general",
+		RateLimitPerUser: 15 * time.Second,
 	}
 
 	cm.AddChannel(context.Background(), ch)
@@ -544,10 +534,8 @@ func TestRedisCacheManager_CascadeChannelAndGuildDeletion(t *testing.T) {
 
 	cm.AddGuild(ctx, wumpkit.Guild{ID: guildID, Name: "G"})
 	cm.AddChannel(ctx, &wumpkit.VoiceChannel{
-		GuildChannelFields: wumpkit.GuildChannelFields{
-			ChannelFields: wumpkit.ChannelFields{ID: chID, Type: wumpkit.ChannelTypeGuildVoice},
-			GuildID:       guildID,
-		},
+		ID: chID, Type: wumpkit.ChannelTypeGuildVoice,
+		GuildID: guildID,
 	})
 	cm.AddMessage(ctx, wumpkit.Message{ID: 300, ChannelID: chID, Content: "hi"})
 	cm.AddVoiceState(ctx, wumpkit.VoiceState{GuildID: guildID, ChannelID: chID, UserID: 400})

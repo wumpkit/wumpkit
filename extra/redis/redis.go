@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,6 +69,8 @@ func NewRedisCacheManager(
 	cfg := optsData.config
 	if cfg.Prefix == "" {
 		cfg.Prefix = defaultPrefix
+	} else if !strings.HasSuffix(cfg.Prefix, ":") {
+		cfg.Prefix += ":"
 	}
 	if cfg.Flags == 0 {
 		cfg.Flags = wumpkit.CacheFlagsAll
@@ -821,6 +824,9 @@ func (r *RedisCacheManager) GetVoiceChannelMembers(
 				}
 			}
 		}
+		if err := iter.Err(); err != nil {
+			return nil, false
+		}
 	}
 	if len(out) == 0 {
 		return nil, false
@@ -1018,8 +1024,11 @@ func (r *RedisCacheManager) AddMember(ctx context.Context, member wumpkit.Member
 	if !r.CacheFlags().Has(wumpkit.CacheFlagMembers) {
 		return
 	}
+	data, err := json.Marshal(member)
+	if err != nil {
+		return
+	}
 	pipe := r.client.Pipeline()
-	data, _ := json.Marshal(member)
 	ttl := r.getTTL(wumpkit.CacheFlagMembers)
 	pipe.Set(ctx, r.memberKey(member.GuildID, member.ID), data, ttl)
 	pipe.SAdd(ctx, r.guildMembersSetKey(member.GuildID), member.ID.String())
@@ -1031,8 +1040,11 @@ func (r *RedisCacheManager) AddChannel(ctx context.Context, channel wumpkit.Chan
 	if !r.CacheFlags().Has(wumpkit.CacheFlagChannels) || channel == nil {
 		return
 	}
+	data, err := json.Marshal(channel)
+	if err != nil {
+		return
+	}
 	pipe := r.client.Pipeline()
-	data, _ := json.Marshal(channel)
 	ttl := r.getTTL(wumpkit.CacheFlagChannels)
 	pipe.Set(ctx, r.channelKey(channel.GetID()), data, ttl)
 	if gc, ok := channel.(wumpkit.GuildChannel); ok && gc.GetGuildID() != 0 {
@@ -1064,10 +1076,13 @@ func (r *RedisCacheManager) AddVoiceState(ctx context.Context, voiceState wumpki
 	if !r.CacheFlags().Has(wumpkit.CacheFlagVoiceStates) {
 		return
 	}
+	data, err := json.Marshal(voiceState)
+	if err != nil {
+		return
+	}
 	oldVS, hadOld := r.GetVoiceState(ctx, voiceState.GuildID, voiceState.UserID)
 
 	pipe := r.client.Pipeline()
-	data, _ := json.Marshal(voiceState)
 	ttl := r.getTTL(wumpkit.CacheFlagVoiceStates)
 	pipe.Set(ctx, r.voiceStateKey(voiceState.GuildID, voiceState.UserID), data, ttl)
 	pipe.SAdd(ctx, r.guildVoiceStatesSetKey(voiceState.GuildID), voiceState.UserID.String())
@@ -1085,8 +1100,11 @@ func (r *RedisCacheManager) AddRole(ctx context.Context, role wumpkit.Role) {
 	if !r.CacheFlags().Has(wumpkit.CacheFlagRoles) {
 		return
 	}
+	data, err := json.Marshal(role)
+	if err != nil {
+		return
+	}
 	pipe := r.client.Pipeline()
-	data, _ := json.Marshal(role)
 	ttl := r.getTTL(wumpkit.CacheFlagRoles)
 	pipe.Set(ctx, r.roleKey(role.ID), data, ttl)
 	if role.GuildID != 0 {
@@ -1106,8 +1124,11 @@ func (r *RedisCacheManager) AddEmoji(ctx context.Context, emoji wumpkit.Emoji) {
 	if !r.CacheFlags().Has(wumpkit.CacheFlagEmojis) {
 		return
 	}
+	data, err := json.Marshal(emoji)
+	if err != nil {
+		return
+	}
 	pipe := r.client.Pipeline()
-	data, _ := json.Marshal(emoji)
 	ttl := r.getTTL(wumpkit.CacheFlagEmojis)
 	pipe.Set(ctx, r.emojiKey(emoji.ID), data, ttl)
 	if emoji.GuildID != 0 {
@@ -1127,8 +1148,11 @@ func (r *RedisCacheManager) AddSticker(ctx context.Context, sticker wumpkit.Stic
 	if !r.CacheFlags().Has(wumpkit.CacheFlagStickers) {
 		return
 	}
+	data, err := json.Marshal(sticker)
+	if err != nil {
+		return
+	}
 	pipe := r.client.Pipeline()
-	data, _ := json.Marshal(sticker)
 	ttl := r.getTTL(wumpkit.CacheFlagStickers)
 	pipe.Set(ctx, r.stickerKey(sticker.ID), data, ttl)
 	if sticker.GuildID != 0 {
@@ -1311,6 +1335,9 @@ func (r *RedisCacheManager) DelVoiceState(
 
 func (r *RedisCacheManager) DelRole(ctx context.Context, guildID, roleID wumpkit.Snowflake) bool {
 	ctx = r.ctxOrFallback(ctx)
+	if guildID == 0 {
+		return r.delKeys(ctx, r.roleKey(roleID))
+	}
 	pipe := r.client.Pipeline()
 	pipe.Del(ctx, r.roleKey(roleID))
 	pipe.SRem(ctx, r.guildRolesSetKey(guildID), roleID.String())
@@ -1325,7 +1352,7 @@ func (r *RedisCacheManager) DelRole(ctx context.Context, guildID, roleID wumpkit
 func (r *RedisCacheManager) DelRoles(ctx context.Context, roleIDs ...wumpkit.Snowflake) bool {
 	var anyDel bool
 	for _, id := range roleIDs {
-		if role, ok := r.GetRole(ctx, id); ok {
+		if role, ok := r.GetRole(ctx, id); ok && role.GuildID != 0 {
 			if r.DelRole(ctx, role.GuildID, id) {
 				anyDel = true
 			}
