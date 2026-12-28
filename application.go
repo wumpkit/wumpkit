@@ -146,7 +146,7 @@ const (
 	// Indicates if an app uses the Auto Moderation API.
 	//
 	// See: https://discord.com/developers/docs/resources/auto-moderation
-	ApplicationFlagAutoModerationRuleCreateBadge = 1 << (iota + 6)
+	ApplicationFlagAutoModerationRuleCreateBadge ApplicationFlags = 1 << (iota + 6)
 
 	_
 	_
