@@ -16,6 +16,7 @@ package wumpkit
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"strconv"
 )
 
@@ -40,7 +41,11 @@ func (r *requester) FetchInvite(
 	code string,
 	opts FetchInviteOptions,
 ) (Invite, error) {
-	endpoint := "/invites/" + code + "?with_counts=" + strconv.FormatBool(opts.WithCounts)
+	endpoint := "/invites/" + url.PathEscape(
+		code,
+	) + "?with_counts=" + strconv.FormatBool(
+		opts.WithCounts,
+	)
 	if opts.GuildScheduledEventID > 0 {
 		endpoint += "&guild_scheduled_event_id=" + opts.GuildScheduledEventID.String()
 	}
@@ -76,7 +81,7 @@ func (r *requester) DeleteInvite(
 ) (Invite, error) {
 	body, err := r.DoRequest(ctx, Request{
 		Method: "DELETE",
-		URL:    "/invites/" + code,
+		URL:    "/invites/" + url.PathEscape(code),
 		Reason: opts.Reason,
 	})
 	if err != nil {
