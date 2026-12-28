@@ -126,6 +126,9 @@ func (e *Emoji) CreatedAt() time.Time {
 
 // URL returns the URL to the emoji's image.
 func (e *Emoji) URL() string {
+	if e.ID == 0 {
+		return ""
+	}
 	format := ImageFormatPNG
 	if e.Animated {
 		format = ImageFormatGIF
@@ -136,6 +139,9 @@ func (e *Emoji) URL() string {
 // URLWith returns the URL to the emoji's image.
 // allowing explicit specification of image format and size.
 func (e *Emoji) URLWith(format ImageFormat, size ImageSize) string {
+	if e.ID == 0 {
+		return ""
+	}
 	return EmojiURL(e.ID, format, size)
 }
 
