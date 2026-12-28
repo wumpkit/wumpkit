@@ -96,9 +96,7 @@ func BitFieldHas[T BitField](bitfield T, bitmasks ...T) bool {
 func BitFieldMissing[T BitField](bitfield T, bitmasks ...T) T {
 	var missing T
 	for _, bitmask := range bitmasks {
-		if bitfield&bitmask == 0 {
-			missing |= bitmask
-		}
+		missing |= bitmask &^ bitfield
 	}
 	return missing
 }
