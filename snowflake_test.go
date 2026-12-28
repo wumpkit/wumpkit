@@ -1,6 +1,7 @@
 package wumpkit
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -68,4 +69,23 @@ func TestParseAppIDFromToken(t *testing.T) {
 
 	_, err = ParseAppIDFromToken("!!!.abc.def")
 	assert.Error(t, err)
+
+	// leading whitespace and case-insensitive prefix
+	idTrimmed, err := ParseAppIDFromToken("  bot " + token18 + " ")
+	require.NoError(t, err)
+	assert.Equal(t, Snowflake(175928847299117063), idTrimmed)
+}
+
+func TestSnowflake_UnmarshalJSONAndZeroTimestamp(t *testing.T) {
+	sf := Snowflake(12345)
+	require.NoError(t, json.Unmarshal([]byte("null"), &sf))
+	assert.Equal(t, Snowflake(0), sf)
+	assert.True(t, sf.Timestamp().IsZero())
+
+	require.NoError(t, json.Unmarshal([]byte(`"175928847299117063"`), &sf))
+	assert.Equal(t, Snowflake(175928847299117063), sf)
+
+	assert.Error(t, json.Unmarshal([]byte("`123`"), &sf))
+	assert.Error(t, json.Unmarshal([]byte("123"), &sf))
+	assert.Error(t, json.Unmarshal([]byte(`"notanumber"`), &sf))
 }

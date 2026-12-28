@@ -14,6 +14,7 @@
 package wumpkit
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -42,8 +43,13 @@ var (
 )
 
 func (s *Snowflake) UnmarshalJSON(buf []byte) error {
-	if string(buf) == "null" {
+	if bytes.Equal(buf, []byte("null")) {
+		*s = 0
 		return nil
+	}
+
+	if len(buf) < 2 || buf[0] != '"' || buf[len(buf)-1] != '"' {
+		return fmt.Errorf("invalid snowflake: expected quoted string, got %q", string(buf))
 	}
 
 	str, err := strconv.Unquote(string(buf))
@@ -75,7 +81,11 @@ func (s Snowflake) String() string {
 }
 
 // Timestamp returns the creation time of the snowflake as time.Time.
+// Returns the zero time if the snowflake is unset (0).
 func (s Snowflake) Timestamp() time.Time {
+	if s == 0 {
+		return time.Time{}
+	}
 	ms := (uint64(s) >> 22) + discordEpoch
 	return time.UnixMilli(int64(ms))
 }
@@ -126,9 +136,12 @@ func ParseSnowflake(id string) (Snowflake, error) {
 
 // ParseAppIDFromToken extracts and decodes the application ID snowflake from a Discord token.
 func ParseAppIDFromToken(token string) (Snowflake, error) {
-	token = strings.TrimPrefix(token, "Bot ")
-	token = strings.TrimPrefix(token, "Bearer ")
 	token = strings.TrimSpace(token)
+	if len(token) >= 4 && strings.EqualFold(token[:4], "Bot ") {
+		token = strings.TrimSpace(token[4:])
+	} else if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
+		token = strings.TrimSpace(token[7:])
+	}
 
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 || parts[0] == "" {
