@@ -275,7 +275,16 @@ func (h *guildDeleteHandlers) handleEvent(
 	}
 
 	if cache != nil {
-		cache.DelGuild(ctx, evt.ID)
+		if evt.Unavailable {
+			if cache.CacheFlags().Has(CacheFlagGuilds) {
+				if existing, ok := cache.GetGuild(ctx, evt.ID); ok {
+					existing.Unavailable = true
+					cache.AddGuild(ctx, existing)
+				}
+			}
+		} else {
+			cache.DelGuild(ctx, evt.ID)
+		}
 	}
 
 	h.dispatch(ctx, evt, concurrent)
@@ -638,6 +647,7 @@ func (h *guildMemberUpdateHandlers) handleEvent(
 		GuildID:                    evt.GuildID,
 		Nickname:                   evt.Nick,
 		Avatar:                     evt.Avatar,
+		Banner:                     evt.Banner,
 		RoleIDs:                    evt.Roles,
 		JoinedAt:                   evt.JoinedAt,
 		PremiumSince:               evt.PremiumSince,
@@ -753,6 +763,7 @@ func (h *guildRoleCreateHandlers) handleEvent(
 		return
 	}
 
+	evt.Role.GuildID = evt.GuildID
 	if cache != nil && cache.CacheFlags().Has(CacheFlagRoles) {
 		cache.AddRole(ctx, evt.Role)
 	}
@@ -782,6 +793,7 @@ func (h *guildRoleUpdateHandlers) handleEvent(
 		return
 	}
 
+	evt.NewRole.GuildID = evt.GuildID
 	if cache != nil {
 		if oldRole, ok := cache.GetRole(ctx, evt.NewRole.ID); ok {
 			evt.OldRole = oldRole
@@ -1552,23 +1564,110 @@ func (h *messageUpdateHandlers) handleEvent(
 		toCache := evt.NewMessage
 		if oldMsg, ok := cache.GetMessage(ctx, evt.NewMessage.ID); ok {
 			evt.OldMessage = oldMsg
-			if toCache.ChannelID == 0 {
+			var present map[string]json.RawMessage
+			_ = json.Unmarshal(data, &present)
+			has := func(key string) bool {
+				_, exists := present[key]
+				return exists
+			}
+			if !has("channel_id") {
 				toCache.ChannelID = oldMsg.ChannelID
 			}
-			if toCache.GuildID == 0 {
+			if !has("guild_id") {
 				toCache.GuildID = oldMsg.GuildID
 			}
-			if toCache.Author.ID == 0 {
+			if !has("author") {
 				toCache.Author = oldMsg.Author
-				if toCache.Timestamp.IsZero() {
-					toCache.Timestamp = oldMsg.Timestamp
-				}
-				if toCache.Type == 0 {
-					toCache.Type = oldMsg.Type
-				}
-				if toCache.Content == "" && toCache.EditedTimestamp == nil {
-					toCache.Content = oldMsg.Content
-				}
+			}
+			if !has("content") {
+				toCache.Content = oldMsg.Content
+			}
+			if !has("timestamp") {
+				toCache.Timestamp = oldMsg.Timestamp
+			}
+			if !has("edited_timestamp") {
+				toCache.EditedTimestamp = oldMsg.EditedTimestamp
+			}
+			if !has("tts") {
+				toCache.TTS = oldMsg.TTS
+			}
+			if !has("mention_everyone") {
+				toCache.MentionEveryone = oldMsg.MentionEveryone
+			}
+			if !has("mentions") {
+				toCache.Mentions = oldMsg.Mentions
+			}
+			if !has("mention_roles") {
+				toCache.MentionRoles = oldMsg.MentionRoles
+			}
+			if !has("mention_channels") {
+				toCache.MentionChannels = oldMsg.MentionChannels
+			}
+			if !has("attachments") {
+				toCache.Attachments = oldMsg.Attachments
+			}
+			if !has("embeds") {
+				toCache.Embeds = oldMsg.Embeds
+			}
+			if !has("reactions") {
+				toCache.Reactions = oldMsg.Reactions
+			}
+			if !has("nonce") {
+				toCache.Nonce = oldMsg.Nonce
+			}
+			if !has("pinned") {
+				toCache.Pinned = oldMsg.Pinned
+			}
+			if !has("webhook_id") {
+				toCache.WebhookID = oldMsg.WebhookID
+			}
+			if !has("type") {
+				toCache.Type = oldMsg.Type
+			}
+			if !has("activity") {
+				toCache.Activity = oldMsg.Activity
+			}
+			if !has("application") {
+				toCache.Application = oldMsg.Application
+			}
+			if !has("application_id") {
+				toCache.ApplicationID = oldMsg.ApplicationID
+			}
+			if !has("flags") {
+				toCache.Flags = oldMsg.Flags
+			}
+			if !has("message_reference") {
+				toCache.MessageReference = oldMsg.MessageReference
+			}
+			if !has("message_snapshots") {
+				toCache.MessageSnapshots = oldMsg.MessageSnapshots
+			}
+			if !has("referenced_message") {
+				toCache.ReferencedMessage = oldMsg.ReferencedMessage
+			}
+			if !has("interaction_metadata") {
+				toCache.InteractionMetadata = oldMsg.InteractionMetadata
+			}
+			if !has("thread") {
+				toCache.Thread = oldMsg.Thread
+			}
+			if !has("components") {
+				toCache.Components = oldMsg.Components
+			}
+			if !has("sticker_items") {
+				toCache.StickerItems = oldMsg.StickerItems
+			}
+			if !has("position") {
+				toCache.Position = oldMsg.Position
+			}
+			if !has("poll") {
+				toCache.Poll = oldMsg.Poll
+			}
+			if !has("call") {
+				toCache.Call = oldMsg.Call
+			}
+			if !has("actor") {
+				toCache.Actor = oldMsg.Actor
 			}
 		}
 		if cache.CacheFlags().Has(CacheFlagMessages) {

@@ -495,3 +495,90 @@ func TestEventHandler_ObfuscatedChannelUnmaskLifecycle(t *testing.T) {
 	assert.Equal(t, "Secret chat", tc.Topic)
 	assert.Equal(t, 5*time.Second, tc.GetRateLimitPerUser())
 }
+
+func TestEventHandler_RoleGuildIDUnavailableDeleteBannerAndPartialMessage(t *testing.T) {
+	d, cache := newTestDispatcherWithCache(t)
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	wg.Add(5)
+
+	var updatedBanner string
+	d.OnGuildRoleCreate(func(ctx context.Context, evt GuildRoleCreateEvent) {
+		assert.Equal(t, Snowflake(100), evt.Role.GuildID)
+		wg.Done()
+	})
+	d.OnGuildRoleUpdate(func(ctx context.Context, evt GuildRoleUpdateEvent) {
+		assert.Equal(t, Snowflake(100), evt.NewRole.GuildID)
+		wg.Done()
+	})
+	d.OnGuildDelete(func(ctx context.Context, evt GuildDeleteEvent) {
+		wg.Done()
+	})
+	d.OnGuildMemberUpdate(func(ctx context.Context, evt GuildMemberUpdateEvent) {
+		updatedBanner = evt.NewMember.Banner
+		wg.Done()
+	})
+	d.OnMessageUpdate(func(ctx context.Context, evt MessageUpdateEvent) {
+		wg.Done()
+	})
+
+	// role create & update must copy GuildID onto cached role
+	d.Dispatch(
+		0,
+		string(GatewayEventGuildRoleCreate),
+		[]byte(`{"guild_id":"100","role":{"id":"500","name":"Helper","permissions":"0"}}`),
+	)
+	d.Dispatch(
+		0,
+		string(GatewayEventGuildRoleUpdate),
+		[]byte(`{"guild_id":"100","role":{"id":"500","name":"Senior Helper","permissions":"0"}}`),
+	)
+
+	// GUILD_DELETE with unavailable: true must NOT wipe cached guild
+	cache.AddGuild(ctx, Guild{ID: 100, Name: "Outage Guild"})
+	d.Dispatch(0, string(GatewayEventGuildDelete), []byte(`{"id":"100","unavailable":true}`))
+
+	// GUILD_MEMBER_UPDATE preserves Banner
+	d.Dispatch(
+		0,
+		string(GatewayEventGuildMemberUpdate),
+		[]byte(
+			`{"guild_id":"100","user":{"id":"2","username":"bob"},"nick":"Bobby","banner":"bhash123","roles":[]}`,
+		),
+	)
+
+	// partial MESSAGE_UPDATE preserves omitted fields (flags, attachments, mentions) while updating provided fields
+	d.Dispatch(
+		0,
+		string(GatewayEventMessageCreate),
+		[]byte(
+			`{"id":"900","channel_id":"200","guild_id":"100","content":"hello","flags":4,"author":{"id":"42","username":"bob"},"attachments":[{"id":"1","filename":"pic.png","size":10,"url":"https://x","proxy_url":"https://y"}],"mentions":[{"id":"7","username":"alice"}]}`,
+		),
+	)
+	d.Dispatch(
+		0,
+		string(GatewayEventMessageUpdate),
+		[]byte(`{"id":"900","channel_id":"200","embeds":[{"title":"Preview"}]}`),
+	)
+
+	wg.Wait()
+
+	cachedRole, ok := cache.GetRole(ctx, 500)
+	require.True(t, ok)
+	assert.Equal(t, Snowflake(100), cachedRole.GuildID)
+
+	cachedGuild, ok := cache.GetGuild(ctx, 100)
+	require.True(t, ok)
+	assert.True(t, cachedGuild.Unavailable)
+
+	assert.Equal(t, "bhash123", updatedBanner)
+
+	cachedMsg, ok := cache.GetMessage(ctx, 900)
+	require.True(t, ok)
+	assert.Equal(t, "hello", cachedMsg.Content)
+	assert.Equal(t, MessageFlags(4), cachedMsg.Flags)
+	assert.Len(t, cachedMsg.Attachments, 1)
+	assert.Len(t, cachedMsg.Mentions, 1)
+	assert.Len(t, cachedMsg.Embeds, 1)
+}
