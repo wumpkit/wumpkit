@@ -15,10 +15,13 @@ package ratelimit
 
 import (
 	"cmp"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
 )
+
+const maxResetDuration = 5 * time.Minute
 
 // HeaderInfo contains parsed Discord rate limit information extracted from HTTP response headers.
 type HeaderInfo struct {
@@ -77,12 +80,13 @@ func ParseHeaders(headers http.Header, statusCode int) HeaderInfo {
 
 	var resetDuration time.Duration
 	if resetAfterStr != "" {
-		if resetSeconds, err := strconv.ParseFloat(
-			resetAfterStr,
-			64,
-		); err == nil &&
-			resetSeconds > 0 {
-			resetDuration = time.Duration(resetSeconds * float64(time.Second))
+		if resetSeconds, err := strconv.ParseFloat(resetAfterStr, 64); err == nil &&
+			!math.IsNaN(resetSeconds) && !math.IsInf(resetSeconds, 0) && resetSeconds > 0 {
+			if resetSeconds > maxResetDuration.Seconds() {
+				resetDuration = maxResetDuration
+			} else {
+				resetDuration = time.Duration(resetSeconds * float64(time.Second))
+			}
 		}
 	}
 
