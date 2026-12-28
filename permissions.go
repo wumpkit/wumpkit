@@ -14,7 +14,9 @@
 package wumpkit
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -264,7 +266,7 @@ const (
 	// PermissionNone represents no permissions.
 	PermissionNone Permissions = 0
 
-	// PermissionAll is a combination of all permissions except Administrator.
+	// PermissionAll is a combination of all permissions including Administrator.
 	PermissionAll Permissions = PermissionCreateInstantInvite |
 		PermissionKickMembers |
 		PermissionBanMembers |
@@ -502,9 +504,13 @@ var (
 )
 
 func (p *Permissions) UnmarshalJSON(data []byte) error {
-	dataAsString := string(data)
-	if dataAsString == "null" || dataAsString == "" {
+	if bytes.Equal(data, []byte("null")) {
+		*p = 0
 		return nil
+	}
+
+	if len(data) < 2 || data[0] != '"' || data[len(data)-1] != '"' {
+		return fmt.Errorf("invalid permissions: expected quoted string, got %q", string(data))
 	}
 
 	str, err := strconv.Unquote(string(data))

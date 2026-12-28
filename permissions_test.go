@@ -28,6 +28,25 @@ func TestPermissions_JSON(t *testing.T) {
 	err = json.Unmarshal(data, &unmarshaled)
 	require.NoError(t, err)
 	assert.Equal(t, perms, unmarshaled)
+
+	// null resets existing value to 0
+	require.NoError(t, json.Unmarshal([]byte("null"), &unmarshaled))
+	assert.Equal(t, PermissionNone, unmarshaled)
+
+	// reject non-double-quoted values including Go backtick raw strings
+	assert.Error(t, json.Unmarshal([]byte("`8`"), &unmarshaled))
+	assert.Error(t, json.Unmarshal([]byte("8"), &unmarshaled))
+	assert.Error(t, unmarshaled.UnmarshalJSON(nil))
+}
+
+func TestPermissions_MissingAndBitFieldMissing(t *testing.T) {
+	assert.Equal(t, uint8(0b0010), BitFieldMissing(uint8(0b0101), uint8(0b0011)))
+	assert.Equal(t, uint8(0), BitFieldMissing(uint8(0b0111), uint8(0b0011)))
+	assert.Equal(
+		t,
+		PermissionEmbedLinks,
+		PermissionSendMessages.Missing(PermissionSendMessages|PermissionEmbedLinks),
+	)
 }
 
 func TestPermissions_Names(t *testing.T) {
