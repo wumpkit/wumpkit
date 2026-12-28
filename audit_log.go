@@ -13,6 +13,11 @@
 
 package wumpkit
 
+import (
+	"bytes"
+	"encoding/json"
+)
+
 // AuditLogEvent represents the type of action that triggered an audit log entry.
 //
 // Reference: https://discord.com/developers/docs/resources/audit-log#audit-log-entry-object-audit-log-events
@@ -910,4 +915,68 @@ type AuditLog struct {
 
 	// Webhooks is list of webhooks referenced in the audit log.
 	Webhooks []Webhook `json:"webhooks"`
+}
+
+var _ json.Unmarshaler = (*AuditLog)(nil)
+
+// UnmarshalJSON implements json.Unmarshaler for AuditLog, decoding polymorphic
+// application_commands and threads slices.
+func (a *AuditLog) UnmarshalJSON(buf []byte) error {
+	type tempAuditLog struct {
+		ApplicationCommands  []json.RawMessage     `json:"application_commands"`
+		AuditLogEntries      []AuditLogEntry       `json:"audit_log_entries"`
+		AutoModerationRules  []AutoModerationRule  `json:"auto_moderation_rules"`
+		GuildScheduledEvents []GuildScheduledEvent `json:"guild_scheduled_events"`
+		Integrations         []Integration         `json:"integrations"`
+		Threads              []json.RawMessage     `json:"threads"`
+		Users                []User                `json:"users"`
+		Webhooks             []Webhook             `json:"webhooks"`
+	}
+
+	var temp tempAuditLog
+	if err := json.Unmarshal(buf, &temp); err != nil {
+		return err
+	}
+
+	a.AuditLogEntries = temp.AuditLogEntries
+	a.AutoModerationRules = temp.AutoModerationRules
+	a.GuildScheduledEvents = temp.GuildScheduledEvents
+	a.Integrations = temp.Integrations
+	a.Users = temp.Users
+	a.Webhooks = temp.Webhooks
+
+	if temp.ApplicationCommands != nil {
+		a.ApplicationCommands = make([]ApplicationCommand, 0, len(temp.ApplicationCommands))
+		for i := range len(temp.ApplicationCommands) {
+			if len(temp.ApplicationCommands[i]) == 0 ||
+				bytes.Equal(temp.ApplicationCommands[i], []byte("null")) {
+				continue
+			}
+			cmd, err := UnmarshalApplicationCommand(temp.ApplicationCommands[i])
+			if err != nil {
+				return err
+			}
+			a.ApplicationCommands = append(a.ApplicationCommands, cmd)
+		}
+	} else {
+		a.ApplicationCommands = nil
+	}
+
+	if temp.Threads != nil {
+		a.Threads = make([]Channel, 0, len(temp.Threads))
+		for i := range len(temp.Threads) {
+			if len(temp.Threads[i]) == 0 || bytes.Equal(temp.Threads[i], []byte("null")) {
+				continue
+			}
+			ch, err := UnmarshalChannel(temp.Threads[i])
+			if err != nil {
+				return err
+			}
+			a.Threads = append(a.Threads, ch)
+		}
+	} else {
+		a.Threads = nil
+	}
+
+	return nil
 }
