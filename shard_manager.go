@@ -20,9 +20,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,12 +102,21 @@ func (rl *DefaultShardsRateLimiter) WaitShard(ctx context.Context, shardID int) 
 		select {
 		case <-rl.stopChan:
 			return errors.New("shards identify rate limiter closed")
+		default:
+		}
+		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 		}
 
 		rl.mu.Lock()
+		select {
+		case <-rl.stopChan:
+			rl.mu.Unlock()
+			return errors.New("shards identify rate limiter closed")
+		default:
+		}
 		now := time.Now()
 		target := rl.nextAllowed[bucket]
 		if !now.Before(target) {
@@ -177,11 +188,12 @@ type ShardManagerOption func(*ShardManager)
 // applyShardManagerConfig applies a ShardManagerConfig to the ShardManager.
 func applyShardManagerConfig(cfg ShardManagerConfig) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		if cfg.TotalShards > 0 {
 			sm.totalShards = cfg.TotalShards
 		}
 		if len(cfg.ShardIDs) > 0 {
-			sm.shardIDs = cfg.ShardIDs
+			sm.shardIDs = slices.Clone(cfg.ShardIDs)
 		}
 		if cfg.Intents != 0 {
 			sm.intents = cfg.Intents
@@ -199,8 +211,11 @@ func applyShardManagerConfig(cfg ShardManagerConfig) ShardManagerOption {
 		if cfg.IdentifyLimiter != nil {
 			sm.identifyLimiter = cfg.IdentifyLimiter
 		}
+		sm.mu.Unlock()
 		for _, opt := range cfg.Options {
-			opt(sm)
+			if opt != nil {
+				opt(sm)
+			}
 		}
 	}
 }
@@ -208,63 +223,81 @@ func applyShardManagerConfig(cfg ShardManagerConfig) ShardManagerOption {
 // WithShardManagerTotalShards sets the total number of shards.
 func WithShardManagerTotalShards(totalShards int) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		sm.totalShards = totalShards
+		sm.mu.Unlock()
 	}
 }
 
 // WithShardManagerShardIDs sets the specific shard IDs managed by this instance.
 func WithShardManagerShardIDs(shardIDs ...int) ShardManagerOption {
 	return func(sm *ShardManager) {
-		sm.shardIDs = shardIDs
+		sm.mu.Lock()
+		sm.shardIDs = slices.Clone(shardIDs)
+		sm.mu.Unlock()
 	}
 }
 
 // WithShardManagerIdentify sets the Identify properties.
 func WithShardManagerIdentify(identify IdentifyProperties) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		sm.identify = identify
+		sm.mu.Unlock()
 	}
 }
 
 // WithShardManagerCompression sets the Gateway compression mode.
 func WithShardManagerCompression(compression GatewayCompression) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		sm.compression = compression
+		sm.mu.Unlock()
 	}
 }
 
 // WithShardManagerIntents sets the Gateway intents for all shards.
 func WithShardManagerIntents(intents GatewayIntent) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		sm.intents = intents
+		sm.mu.Unlock()
 	}
 }
 
 // WithShardManagerIdentifyRateLimiter sets the rate limiter controlling Identify payloads.
 func WithShardManagerIdentifyRateLimiter(limiter ShardsIdentifyRateLimiter) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		sm.identifyLimiter = limiter
+		sm.mu.Unlock()
 	}
 }
 
 // WithShardManagerGatewayURL sets a custom Gateway base URL (useful for testing, reverse proxies, or mocks).
 func WithShardManagerGatewayURL(gatewayURL string) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		sm.gatewayURL = gatewayURL
+		sm.mu.Unlock()
 	}
 }
 
 // WithShardManagerHTTPClient sets a custom HTTP client for WebSocket dialing.
 func WithShardManagerHTTPClient(httpClient *http.Client) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		sm.httpClient = httpClient
+		sm.mu.Unlock()
 	}
 }
 
 // WithShardManagerDialOptions sets custom WebSocket DialOptions.
 func WithShardManagerDialOptions(opts *websocket.DialOptions) ShardManagerOption {
 	return func(sm *ShardManager) {
+		sm.mu.Lock()
 		sm.dialOptions = opts
+		sm.mu.Unlock()
 	}
 }
 
@@ -306,6 +339,9 @@ func NewShardManager(
 	dispatcher *dispatcher,
 	options ...ShardManagerOption,
 ) *ShardManager {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	sm := &ShardManager{
 		token:       cleanGatewayToken(token),
 		logger:      logger,
@@ -319,13 +355,15 @@ func NewShardManager(
 	}
 
 	for _, opt := range options {
-		opt(sm)
+		if opt != nil {
+			opt(sm)
+		}
 	}
 
 	return sm
 }
 
-func (sm *ShardManager) effectiveDialOptions() *websocket.DialOptions {
+func (sm *ShardManager) effectiveDialOptionsLocked() *websocket.DialOptions {
 	if sm.dialOptions == nil && sm.httpClient != nil {
 		return &websocket.DialOptions{
 			HTTPClient: sm.httpClient,
@@ -334,8 +372,30 @@ func (sm *ShardManager) effectiveDialOptions() *websocket.DialOptions {
 	return sm.dialOptions
 }
 
+func validateShardIDs(shardIDs []int, totalShards int) error {
+	if totalShards <= 0 {
+		return errors.New("shard manager: totalShards must be greater than 0")
+	}
+	seen := make(map[int]struct{}, len(shardIDs))
+	for _, id := range shardIDs {
+		if id < 0 || id >= totalShards {
+			return errors.New("shard manager: shardID must be in range [0, totalShards)")
+		}
+		if _, dup := seen[id]; dup {
+			return errors.New("shard manager: duplicate shardID")
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}
+
 // Start connects all configured shards to Discord Gateway.
 func (sm *ShardManager) Start(ctx context.Context, totalShards int) error {
+	sm.mu.Lock()
+	if len(sm.shards) > 0 {
+		sm.mu.Unlock()
+		return errors.New("shard manager already started")
+	}
 	if totalShards <= 0 {
 		totalShards = sm.totalShards
 	}
@@ -345,131 +405,228 @@ func (sm *ShardManager) Start(ctx context.Context, totalShards int) error {
 
 	var shardIDs []int
 	if len(sm.shardIDs) > 0 {
-		shardIDs = sm.shardIDs
+		shardIDs = slices.Clone(sm.shardIDs)
 	} else {
 		shardIDs = make([]int, totalShards)
 		for i := range totalShards {
 			shardIDs[i] = i
 		}
 	}
+	if err := validateShardIDs(shardIDs, totalShards); err != nil {
+		sm.mu.Unlock()
+		return err
+	}
 
-	sm.logger.Info(
+	sm.totalShards = totalShards
+	token := sm.token
+	intents := sm.intents
+	logger := sm.logger
+	disp := sm.dispatcher
+	limiter := sm.identifyLimiter
+	compression := sm.compression
+	identify := sm.identify
+	gatewayURL := sm.gatewayURL
+	dialOpts := sm.effectiveDialOptionsLocked()
+	sm.mu.Unlock()
+
+	logger.Info(
 		"starting shard manager",
 		"total_shards", totalShards,
 		"managed_shards", shardIDs,
-		"compression", sm.compression,
+		"compression", compression,
 	)
 
-	sm.mu.Lock()
-	defer sm.mu.Unlock()
-	if len(sm.shards) > 0 {
-		return errors.New("shard manager already started")
-	}
-	sm.totalShards = totalShards
-
-	dialOpts := sm.effectiveDialOptions()
-
+	started := make([]*Shard, 0, len(shardIDs))
 	for _, shardID := range shardIDs {
 		shard := newShard(
-			shardID, totalShards, sm.token, sm.intents,
-			sm.logger, sm.dispatcher, sm.identifyLimiter,
-			sm.compression, sm.identify, sm.gatewayURL, dialOpts,
+			shardID, totalShards, token, intents,
+			logger, disp, limiter,
+			compression, identify, gatewayURL, dialOpts,
 		)
 		if err := shard.connect(ctx); err != nil {
 			_ = shard.Shutdown()
-			for _, started := range sm.shards {
-				_ = started.Shutdown()
+			for _, s := range started {
+				_ = s.Shutdown()
 			}
-			sm.shards = nil
 			return err
 		}
-		sm.shards = append(sm.shards, shard)
+		started = append(started, shard)
 	}
+
+	sm.mu.Lock()
+	if len(sm.shards) > 0 {
+		sm.mu.Unlock()
+		for _, s := range started {
+			_ = s.Shutdown()
+		}
+		return errors.New("shard manager already started")
+	}
+	sm.shards = started
+	sm.mu.Unlock()
 
 	return nil
 }
 
 // AddShard connects and adds a new shard at runtime.
 func (sm *ShardManager) AddShard(ctx context.Context, shardID, totalShards int) (*Shard, error) {
-	sm.mu.Lock()
-	defer sm.mu.Unlock()
-	for _, s := range sm.shards {
-		if s.shardID == shardID {
-			return s, nil
-		}
+	if totalShards <= 0 {
+		return nil, errors.New("shard manager: totalShards must be greater than 0")
+	}
+	if shardID < 0 || shardID >= totalShards {
+		return nil, errors.New("shard manager: shardID must be in range [0, totalShards)")
 	}
 
-	dialOpts := sm.effectiveDialOptions()
+	sm.mu.RLock()
+	for _, s := range sm.shards {
+		if s.shardID == shardID {
+			sm.mu.RUnlock()
+			return nil, errors.New("shard manager: duplicate shardID")
+		}
+	}
+	token := sm.token
+	intents := sm.intents
+	logger := sm.logger
+	disp := sm.dispatcher
+	limiter := sm.identifyLimiter
+	compression := sm.compression
+	identify := sm.identify
+	gatewayURL := sm.gatewayURL
+	dialOpts := sm.effectiveDialOptionsLocked()
+	sm.mu.RUnlock()
 
 	shard := newShard(
-		shardID, totalShards, sm.token, sm.intents,
-		sm.logger, sm.dispatcher, sm.identifyLimiter,
-		sm.compression, sm.identify, sm.gatewayURL, dialOpts,
+		shardID, totalShards, token, intents,
+		logger, disp, limiter,
+		compression, identify, gatewayURL, dialOpts,
 	)
 	if err := shard.connect(ctx); err != nil {
 		_ = shard.Shutdown()
 		return nil, err
 	}
+
+	sm.mu.Lock()
+	for _, s := range sm.shards {
+		if s.shardID == shardID {
+			sm.mu.Unlock()
+			_ = shard.Shutdown()
+			return nil, errors.New("shard manager: duplicate shardID")
+		}
+	}
 	sm.shards = append(sm.shards, shard)
+	sm.mu.Unlock()
 	return shard, nil
 }
 
 // RemoveShard disconnects and removes a shard at runtime.
 func (sm *ShardManager) RemoveShard(shardID int) error {
 	sm.mu.Lock()
-	defer sm.mu.Unlock()
 	for i, s := range sm.shards {
 		if s.shardID == shardID {
-			_ = s.Shutdown()
 			sm.shards = append(sm.shards[:i], sm.shards[i+1:]...)
+			sm.mu.Unlock()
+			_ = s.Shutdown()
 			return nil
 		}
 	}
+	sm.mu.Unlock()
 	return errors.New("shard not found")
 }
 
-// RestartShard closes and reconnects a specific shard.
+// RestartShard connects a replacement shard before closing the old shard.
 func (sm *ShardManager) RestartShard(ctx context.Context, shardID int) error {
-	sm.mu.Lock()
-	defer sm.mu.Unlock()
-
-	for i, old := range sm.shards {
-		if old.shardID == shardID {
-			_ = old.Shutdown()
-			replacement := newShard(
-				old.shardID, old.totalShards, sm.token, sm.intents,
-				sm.logger, sm.dispatcher, sm.identifyLimiter,
-				sm.compression, sm.identify, sm.gatewayURL, sm.effectiveDialOptions(),
-			)
-			if err := replacement.connect(ctx); err != nil {
-				_ = replacement.Shutdown()
-				return err
-			}
-			sm.shards[i] = replacement
-			return nil
+	sm.mu.RLock()
+	var old *Shard
+	for _, s := range sm.shards {
+		if s.shardID == shardID {
+			old = s
+			break
 		}
 	}
-	return errors.New("shard not found")
+	if old == nil {
+		sm.mu.RUnlock()
+		return errors.New("shard not found")
+	}
+	token := sm.token
+	intents := sm.intents
+	logger := sm.logger
+	disp := sm.dispatcher
+	limiter := sm.identifyLimiter
+	compression := sm.compression
+	identify := sm.identify
+	gatewayURL := sm.gatewayURL
+	dialOpts := sm.effectiveDialOptionsLocked()
+	sm.mu.RUnlock()
+
+	replacement := newShard(
+		old.shardID, old.totalShards, token, intents,
+		logger, disp, limiter,
+		compression, identify, gatewayURL, dialOpts,
+	)
+	if err := replacement.connect(ctx); err != nil {
+		_ = replacement.Shutdown()
+		return err
+	}
+
+	sm.mu.Lock()
+	replaced := false
+	for i, s := range sm.shards {
+		if s == old {
+			sm.shards[i] = replacement
+			replaced = true
+			break
+		}
+	}
+	sm.mu.Unlock()
+	if !replaced {
+		_ = replacement.Shutdown()
+		return errors.New("shard not found")
+	}
+
+	_ = old.Shutdown()
+	return nil
 }
 
-// RestartAll closes and reconnects all managed shards.
+// RestartAll connects replacement shards before closing the existing managed shards.
 func (sm *ShardManager) RestartAll(ctx context.Context) error {
-	sm.mu.Lock()
-	defer sm.mu.Unlock()
+	sm.mu.RLock()
+	oldShards := slices.Clone(sm.shards)
+	token := sm.token
+	intents := sm.intents
+	logger := sm.logger
+	disp := sm.dispatcher
+	limiter := sm.identifyLimiter
+	compression := sm.compression
+	identify := sm.identify
+	gatewayURL := sm.gatewayURL
+	dialOpts := sm.effectiveDialOptionsLocked()
+	sm.mu.RUnlock()
 
-	dialOpts := sm.effectiveDialOptions()
-	for i, old := range sm.shards {
-		_ = old.Shutdown()
+	for _, old := range oldShards {
 		replacement := newShard(
-			old.shardID, old.totalShards, sm.token, sm.intents,
-			sm.logger, sm.dispatcher, sm.identifyLimiter,
-			sm.compression, sm.identify, sm.gatewayURL, dialOpts,
+			old.shardID, old.totalShards, token, intents,
+			logger, disp, limiter,
+			compression, identify, gatewayURL, dialOpts,
 		)
 		if err := replacement.connect(ctx); err != nil {
 			_ = replacement.Shutdown()
 			return err
 		}
-		sm.shards[i] = replacement
+
+		sm.mu.Lock()
+		replaced := false
+		for i, s := range sm.shards {
+			if s == old {
+				sm.shards[i] = replacement
+				replaced = true
+				break
+			}
+		}
+		sm.mu.Unlock()
+		if replaced {
+			_ = old.Shutdown()
+		} else {
+			_ = replacement.Shutdown()
+		}
 	}
 	return nil
 }
@@ -544,36 +701,50 @@ func (sm *ShardManager) ShardByID(shardID int) *Shard {
 
 // TotalShards returns the total shard count.
 func (sm *ShardManager) TotalShards() int {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
 	return sm.totalShards
 }
 
 // Token returns the bot token configured on this shard manager.
 func (sm *ShardManager) Token() string {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
 	return sm.token
 }
 
 // Intents returns the Gateway intents configured on this shard manager.
 func (sm *ShardManager) Intents() GatewayIntent {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
 	return sm.intents
 }
 
 // Compression returns the Gateway compression configured on this shard manager.
 func (sm *ShardManager) Compression() GatewayCompression {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
 	return sm.compression
 }
 
 // Identify returns the Identify properties configured on this shard manager.
 func (sm *ShardManager) Identify() IdentifyProperties {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
 	return sm.identify
 }
 
 // Dispatcher returns the event dispatcher configured on this shard manager.
 func (sm *ShardManager) Dispatcher() *dispatcher {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
 	return sm.dispatcher
 }
 
 // IdentifyRateLimiter returns the rate limiter controlling Identify payloads.
 func (sm *ShardManager) IdentifyRateLimiter() ShardsIdentifyRateLimiter {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
 	return sm.identifyLimiter
 }
 
@@ -610,7 +781,7 @@ func (sm *ShardManager) Send(op int, data any) error {
 		return err
 	}
 	for _, s := range sm.Shards() {
-		if err := s.writeMessage(payload); err != nil {
+		if err := s.writeCommand(gatewayOpcode(op), payload); err != nil {
 			return err
 		}
 	}
@@ -659,8 +830,9 @@ type Shard struct {
 	stopChan          chan struct{} // signal to stop all shard background workers immediately
 	shutdownOnce      sync.Once     // ensures shutdown logic runs only once
 
-	reconnecting atomic.Bool // prevents overlapping reconnection loops
-	closed       atomic.Bool // indicates graceful shutdown
+	reconnecting     atomic.Bool  // prevents overlapping reconnection loops
+	closed           atomic.Bool  // indicates graceful shutdown or fatal close
+	reconnectBackoff atomic.Int64 // persistent backoff duration (nanoseconds), reset on READY/RESUMED
 
 	// Compression support
 	compression GatewayCompression
@@ -769,6 +941,9 @@ func newShard(
 	compression GatewayCompression, properties IdentifyProperties,
 	gatewayURL string, dialOptions *websocket.DialOptions,
 ) *Shard {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Shard{
 		ctx:             ctx,
@@ -784,7 +959,7 @@ func newShard(
 		properties:      properties,
 		gatewayURL:      gatewayURL,
 		dialOptions:     dialOptions,
-		commandLimiter:  ratelimit.NewTokenBucket(120, 60*time.Second),
+		commandLimiter:  ratelimit.NewTokenBucket(110, 60*time.Second),
 		presenceLimiter: ratelimit.NewTokenBucket(5, 20*time.Second),
 		heartbeatStop:   make(chan struct{}),
 		stopChan:        make(chan struct{}),
@@ -797,7 +972,11 @@ func (s *Shard) writeMessage(payload []byte) error {
 		return errors.New("shard: connection is nil or closed")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
 	defer cancel()
 
 	s.writeMu.Lock()
@@ -808,8 +987,13 @@ func (s *Shard) writeMessage(payload []byte) error {
 	return s.conn.Write(ctx, websocket.MessageText, payload)
 }
 
-// writeCommand writes an outbound gateway command with rate limiting
+const maxGatewayPayloadSize = 4096
+
+// writeCommand writes an outbound gateway command with size validation and rate limiting
 func (s *Shard) writeCommand(op gatewayOpcode, payload []byte) error {
+	if op != gatewayOpcodeHeartbeat && len(payload) > maxGatewayPayloadSize {
+		return errors.New("shard: gateway payload exceeds 4096 bytes")
+	}
 	if op != gatewayOpcodeHeartbeat && s.commandLimiter != nil {
 		for {
 			if err := s.commandLimiter.Add(1); err == nil {
@@ -949,10 +1133,18 @@ func (s *Shard) readLoop(conn *websocket.Conn, gen uint64) {
 		if typ == websocket.MessageBinary {
 			var data []byte
 			var err error
-			if s.compression == GatewayCompressionZstdStream {
+			switch s.compression {
+			case GatewayCompressionZstdStream:
 				data, err = s.decompressZstd(msg)
-			} else {
+			case GatewayCompressionZlibStream:
 				data, err = s.decompressZlib(msg)
+			default:
+				s.logger.Error(
+					"unexpected binary gateway frame with compression disabled",
+					"compression",
+					s.compression,
+				)
+				continue
 			}
 			if err != nil {
 				s.logger.Error(
@@ -1118,23 +1310,32 @@ func (s *Shard) decompressZstd(chunk []byte) ([]byte, error) {
 	// 256 KiB exceeds the 128 KiB zstd max block size so each block finishes in one Read
 	if cap(s.zstdScratch) < 256*1024 {
 		s.zstdScratch = make([]byte, 256*1024)
+	} else {
+		s.zstdScratch = s.zstdScratch[:cap(s.zstdScratch)]
 	}
 
 	var out bytes.Buffer
-	for s.zstdStream.Remaining() > 0 {
+	for {
 		n, err := s.zstdDecoder.Read(s.zstdScratch)
 		if n > 0 {
 			out.Write(s.zstdScratch[:n])
 		}
 		if err != nil {
-			if err == io.EOF && s.zstdStream.Remaining() == 0 {
-				s.zstdDecoder.Close()
-				s.zstdDecoder = nil
+			if err == io.EOF {
+				// Normal frame/stream end: keep the decoder alive for subsequent frames.
+				if resetErr := s.zstdDecoder.Reset(s.zstdStream); resetErr != nil {
+					s.resetZstdLocked()
+					return nil, resetErr
+				}
 				break
 			}
-			s.zstdDecoder.Close()
-			s.zstdDecoder = nil
+			s.resetZstdLocked()
 			return nil, err
+		}
+		// In sync mode, Read decodes at most one block per call. Only stop once scratch
+		// was not filled (no buffered decoded bytes remain) and input is exhausted.
+		if n < len(s.zstdScratch) && s.zstdStream.Remaining() == 0 {
+			break
 		}
 	}
 
@@ -1173,9 +1374,8 @@ func (s *Shard) handleDisconnectError(err error, gen uint64) {
 	}
 
 	code := int(websocket.CloseStatus(err))
-	var closeErr websocket.CloseError
 	reason := ""
-	if errors.As(err, &closeErr) {
+	if closeErr, ok := errors.AsType[websocket.CloseError](err); ok {
 		reason = closeErr.Reason
 	}
 
@@ -1188,6 +1388,21 @@ func (s *Shard) handleDisconnectError(err error, gen uint64) {
 
 	if isFatalCloseCode(code) {
 		s.logger.Error("fatal gateway close code received, stopping reconnects", "code", code)
+		s.closed.Store(true)
+		s.connGen.Add(1)
+		s.connMu.Lock()
+		_ = s.resetHeartbeatStopLocked(false)
+		s.connMu.Unlock()
+		if s.cancel != nil {
+			s.cancel()
+		}
+		s.writeMu.Lock()
+		conn := s.conn
+		s.conn = nil
+		s.writeMu.Unlock()
+		if conn != nil {
+			_ = conn.CloseNow()
+		}
 		return
 	}
 
@@ -1218,10 +1433,15 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload, gen uint64) (stopRe
 				SessionID        string `json:"session_id"`
 				ResumeGatewayURL string `json:"resume_gateway_url"`
 			}
-			_ = json.Unmarshal(payload.D, &ready)
+			if err := json.Unmarshal(payload.D, &ready); err != nil {
+				s.logger.Error("failed to unmarshal READY payload", "error", err)
+				return false
+			}
+			s.reconnectBackoff.Store(0)
 			s.setSession(ready.SessionID, ready.ResumeGatewayURL)
 			s.logger.Info("READY received from gateway")
 		case string(GatewayEventResumed):
+			s.reconnectBackoff.Store(0)
 			s.logger.Info("RESUMED received, session replayed with 0 lost events")
 		}
 
@@ -1271,27 +1491,41 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload, gen uint64) (stopRe
 		var hello struct {
 			HeartbeatInterval float64 `json:"heartbeat_interval"`
 		}
-		_ = json.Unmarshal(payload.D, &hello)
+		if err := json.Unmarshal(payload.D, &hello); err != nil {
+			s.logger.Error("failed to unmarshal HELLO payload", "error", err)
+			return false
+		}
 		interval := time.Duration(hello.HeartbeatInterval) * time.Millisecond
 		if interval <= 0 {
 			interval = 41250 * time.Millisecond
 		}
 		s.logger.Debug("HELLO received", "heartbeat_interval", interval.String())
-		hbStop := s.currentHeartbeatStop()
+		s.connMu.Lock()
+		hbStop := s.resetHeartbeatStopLocked(true)
+		s.connMu.Unlock()
 		go s.startHeartbeat(interval, gen, hbStop)
 
 		// send handshake asynchronously so rate limit wait does not block read loop
 		go func() {
+			if s.closed.Load() || s.connGen.Load() != gen {
+				return
+			}
 			sessionID, _ := s.getSession()
 			if sessionID != "" && s.seq.Load() > 0 {
 				s.logger.Info("resuming previous session")
-				if err := s.sendResume(); err != nil {
+				if err := s.sendResume(gen); err != nil {
+					if s.closed.Load() || s.connGen.Load() != gen {
+						return
+					}
 					s.logger.Error("failed to send resume handshake", "error", err)
 					s.reconnect(true, gen)
 				}
 			} else {
 				s.logger.Debug("identifying new session")
-				if err := s.sendIdentify(); err != nil {
+				if err := s.sendIdentify(gen); err != nil {
+					if s.closed.Load() || s.connGen.Load() != gen {
+						return
+					}
 					s.logger.Error("failed to send identify handshake", "error", err)
 					s.reconnect(false, gen)
 				}
@@ -1310,7 +1544,13 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload, gen uint64) (stopRe
 	case gatewayOpcodeHeartbeat:
 		// respond asynchronously so write backpressure does not stall readLoop
 		go func() {
-			if err := s.sendHeartbeat(); err != nil {
+			if s.closed.Load() || s.connGen.Load() != gen {
+				return
+			}
+			if err := s.sendHeartbeat(gen); err != nil {
+				if s.closed.Load() || s.connGen.Load() != gen {
+					return
+				}
 				s.logger.Error("immediate heartbeat send failed", "error", err)
 				s.reconnect(true, gen)
 			}
@@ -1320,7 +1560,10 @@ func (s *Shard) handleGatewayPayload(payload gatewayPayload, gen uint64) (stopRe
 }
 
 // sendIdentify sends an Identify payload to Discord Gateway.
-func (s *Shard) sendIdentify() error {
+func (s *Shard) sendIdentify(gen uint64) error {
+	if s.closed.Load() || s.connGen.Load() != gen {
+		return nil
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"op": gatewayOpcodeIdentify,
 		"d": map[string]any{
@@ -1345,11 +1588,17 @@ func (s *Shard) sendIdentify() error {
 			return err
 		}
 	}
+	if s.closed.Load() || s.connGen.Load() != gen {
+		return nil
+	}
 	return s.writeCommand(gatewayOpcodeIdentify, payload)
 }
 
 // sendResume sends a Resume payload to Discord Gateway
-func (s *Shard) sendResume() error {
+func (s *Shard) sendResume(gen uint64) error {
+	if s.closed.Load() || s.connGen.Load() != gen {
+		return nil
+	}
 	sessionID, _ := s.getSession()
 	payload, _ := json.Marshal(map[string]any{
 		"op": gatewayOpcodeResume,
@@ -1359,11 +1608,17 @@ func (s *Shard) sendResume() error {
 			"seq":        s.seq.Load(),
 		},
 	})
+	if s.closed.Load() || s.connGen.Load() != gen {
+		return nil
+	}
 	return s.writeCommand(gatewayOpcodeResume, payload)
 }
 
 // sendHeartbeat sends a Heartbeat payload to Discord Gateway.
-func (s *Shard) sendHeartbeat() error {
+func (s *Shard) sendHeartbeat(gen uint64) error {
+	if s.closed.Load() || s.connGen.Load() != gen {
+		return nil
+	}
 	seq := s.seq.Load()
 	var d any
 	if seq > 0 {
@@ -1373,6 +1628,9 @@ func (s *Shard) sendHeartbeat() error {
 		"op": gatewayOpcodeHeartbeat,
 		"d":  d,
 	})
+	if s.closed.Load() || s.connGen.Load() != gen {
+		return nil
+	}
 	return s.writeMessage(payload)
 }
 
@@ -1388,11 +1646,20 @@ func (s *Shard) startHeartbeat(interval time.Duration, gen uint64, stopCh chan s
 	case <-s.stopChan:
 		timer.Stop()
 		return
+	case <-s.ctx.Done():
+		timer.Stop()
+		return
 	}
 
+	if s.closed.Load() || s.connGen.Load() != gen {
+		return
+	}
 	s.lastHeartbeatACK.Store(false)
 	s.lastHeartbeatSent.Store(time.Now().UnixNano())
-	if err := s.sendHeartbeat(); err != nil {
+	if err := s.sendHeartbeat(gen); err != nil {
+		if s.closed.Load() || s.connGen.Load() != gen {
+			return
+		}
 		s.logger.Error("first heartbeat send failed, reconnecting", "error", err)
 		go s.reconnect(true, gen)
 		return
@@ -1406,6 +1673,8 @@ func (s *Shard) startHeartbeat(interval time.Duration, gen uint64, stopCh chan s
 		case <-stopCh:
 			return
 		case <-s.stopChan:
+			return
+		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
 			if s.closed.Load() || s.connGen.Load() != gen {
@@ -1423,7 +1692,10 @@ func (s *Shard) startHeartbeat(interval time.Duration, gen uint64, stopCh chan s
 			s.lastHeartbeatACK.Store(false)
 			s.lastHeartbeatSent.Store(time.Now().UnixNano())
 
-			if err := s.sendHeartbeat(); err != nil {
+			if err := s.sendHeartbeat(gen); err != nil {
+				if s.closed.Load() || s.connGen.Load() != gen {
+					return
+				}
 				s.logger.Error("heartbeat send failed, reconnecting", "error", err)
 				go s.reconnect(true, gen)
 				return
@@ -1462,20 +1734,28 @@ func (s *Shard) reconnect(canResume bool, expectedGen uint64) {
 	}
 	s.writeMu.Unlock()
 
-	// fast initial reconnect attempt (almost zero delay)
-	backoff := 250 * time.Millisecond
-	maxBackoff := 60 * time.Second
+	const minBackoff = 250 * time.Millisecond
+	const maxBackoff = 60 * time.Second
+	backoff := time.Duration(s.reconnectBackoff.Load())
+	if backoff <= 0 {
+		backoff = minBackoff
+	}
 	resumeDialFailures := 0
 
 	for {
 		if s.closed.Load() {
 			return
 		}
-		s.logger.Info("attempting to reconnect", "backoff", backoff.String())
-		timer := time.NewTimer(backoff)
+		jitterRange := max(int64(backoff/4), 1)
+		sleepDelay := backoff*3/4 + time.Duration(rand.Int64N(jitterRange))
+		s.logger.Info("attempting to reconnect", "backoff", sleepDelay.String())
+		timer := time.NewTimer(sleepDelay)
 		select {
 		case <-timer.C:
 		case <-s.stopChan:
+			timer.Stop()
+			return
+		case <-s.ctx.Done():
 			timer.Stop()
 			return
 		}
@@ -1486,6 +1766,8 @@ func (s *Shard) reconnect(canResume bool, expectedGen uint64) {
 		cancel()
 
 		if err == nil {
+			// Advance backoff until READY/RESUMED confirms a healthy session.
+			s.reconnectBackoff.Store(int64(min(backoff*2, maxBackoff)))
 			s.logger.Info("reconnected to gateway successfully")
 			return
 		}
@@ -1504,11 +1786,22 @@ func (s *Shard) reconnect(canResume bool, expectedGen uint64) {
 
 		s.logger.Error("reconnect attempt failed", "error", err)
 		backoff = min(backoff*2, maxBackoff)
+		s.reconnectBackoff.Store(int64(backoff))
 	}
 }
 
 // UpdatePresence sends an Opcode 3 Presence Update to Discord Gateway.
 func (s *Shard) UpdatePresence(presence GatewayPresenceUpdate) error {
+	if !s.IsConnected() {
+		return errors.New("shard: connection is nil or closed")
+	}
+	payload, err := json.Marshal(map[string]any{
+		"op": gatewayOpcodePresenceUpdate,
+		"d":  presence,
+	})
+	if err != nil {
+		return err
+	}
 	if s.presenceLimiter != nil {
 		for {
 			if err := s.presenceLimiter.Add(1); err == nil {
@@ -1522,13 +1815,6 @@ func (s *Shard) UpdatePresence(presence GatewayPresenceUpdate) error {
 				return err
 			}
 		}
-	}
-	payload, err := json.Marshal(map[string]any{
-		"op": gatewayOpcodePresenceUpdate,
-		"d":  presence,
-	})
-	if err != nil {
-		return err
 	}
 	return s.writeCommand(gatewayOpcodePresenceUpdate, payload)
 }

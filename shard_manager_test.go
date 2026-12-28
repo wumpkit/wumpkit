@@ -255,12 +255,12 @@ func TestShard_CommandRateLimiter(t *testing.T) {
 	}()
 
 	require.NotNil(t, s.commandLimiter)
-	assert.Equal(t, uint(120), s.commandLimiter.Capacity())
-	assert.Equal(t, uint(120), s.commandLimiter.Remaining())
+	assert.Equal(t, uint(110), s.commandLimiter.Capacity())
+	assert.Equal(t, uint(110), s.commandLimiter.Remaining())
 
 	err := s.commandLimiter.Add(1)
 	assert.NoError(t, err)
-	assert.Equal(t, uint(119), s.commandLimiter.Remaining())
+	assert.Equal(t, uint(109), s.commandLimiter.Remaining())
 }
 
 func TestShard_PresenceRateLimiter(t *testing.T) {
@@ -931,4 +931,64 @@ func TestShard_ResumeURLFallbackAndManagerOperations(t *testing.T) {
 	)
 	require.NoError(t, sm.RemoveShard(3))
 	assert.Equal(t, 0, sm.ShardCount())
+}
+
+func TestShard_FatalCloseStopsReconnectAndPayloadValidation(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	s := newShard(
+		0, 1, "t", GatewayIntentGuilds,
+		logger, nil, nil,
+		GatewayCompressionNone, IdentifyProperties{},
+		"wss://gateway.discord.gg", nil,
+	)
+	initialGen := s.connGen.Load()
+	hbStop := s.currentHeartbeatStop()
+
+	// fatal close code 4004 must close the shard, advance connGen, and stop heartbeats
+	s.handleDisconnectError(
+		websocket.CloseError{Code: websocket.StatusCode(4004), Reason: "auth failed"},
+		initialGen,
+	)
+	assert.True(t, s.closed.Load())
+	assert.Greater(t, s.connGen.Load(), initialGen)
+	select {
+	case <-hbStop:
+	default:
+		t.Fatal("expected heartbeatStop to be closed on fatal close code")
+	}
+	assert.NoError(t, s.Shutdown())
+}
+
+func TestShardManager_ValidationAndCommandPayloadLimit(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	sm := NewShardManager(
+		"t", logger, nil,
+		WithShardManagerTotalShards(2),
+		WithShardManagerShardIDs(0, 2),
+	)
+	assert.Error(t, sm.Start(context.Background(), 2), "out-of-range shardID must fail")
+
+	dupSM := NewShardManager(
+		"t", logger, nil,
+		WithShardManagerTotalShards(2),
+		WithShardManagerShardIDs(1, 1),
+	)
+	assert.Error(t, dupSM.Start(context.Background(), 2), "duplicate shardID must fail")
+
+	_, err := sm.AddShard(context.Background(), 0, 0)
+	assert.Error(t, err, "totalShards <= 0 must fail")
+	_, err = sm.AddShard(context.Background(), 3, 2)
+	assert.Error(t, err, "shardID >= totalShards must fail")
+
+	// oversized outbound command (>4096 bytes) must be rejected before write
+	s := newShard(
+		0, 1, "t", GatewayIntentGuilds,
+		logger, nil, nil,
+		GatewayCompressionNone, IdentifyProperties{},
+		"wss://gateway.discord.gg", nil,
+	)
+	defer func() { _ = s.Shutdown() }()
+	oversized := make([]byte, 4097)
+	err = s.writeCommand(gatewayOpcodePresenceUpdate, oversized)
+	assert.ErrorContains(t, err, "4096")
 }
