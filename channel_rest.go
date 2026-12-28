@@ -289,7 +289,7 @@ type ListArchivedThreadsOptions struct {
 	Limit int `json:"limit,omitempty"`
 
 	// Returns threads archived before this timestamp.
-	Before time.Time `json:"before,omitempty"`
+	Before time.Time `json:"before"`
 }
 
 // ListArchivedThreadsResponse represents the response when listing archived threads.
