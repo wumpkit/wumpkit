@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2](https://github.com/wumpkit/wumpkit/compare/v1.3.1...v1.3.2) (2026-12-28)
+
+
+### Fixed
+
+* **redis:** use ScanIterator.Vals instead of deprecated Next and Val ([64dd43d](https://github.com/wumpkit/wumpkit/commit/64dd43d20e9d1855cf03a6319f9114555511bf52))
+* **rest:** use omitzero on slice fields so empty slices are sent as [] ([b8d4ea2](https://github.com/wumpkit/wumpkit/commit/b8d4ea29b51229bcfa0e8e4eefc8c46c4fa3fe79))
+
 ## [Unreleased]
 
 ## [1.2.0] - 2026-12-06
