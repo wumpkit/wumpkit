@@ -65,7 +65,7 @@ func (s *RedisRateLimitStore) Reserve(bucketKey string) time.Duration {
 
 	key := s.bucketKey(bucketKey)
 
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		var waitDuration time.Duration
 
 		err := s.client.Watch(ctx, func(tx *goredis.Tx) error {
@@ -185,6 +185,10 @@ func (s *RedisRateLimitStore) SetGlobalLock(until time.Time) {
 	const maxRetries = 5
 	for range maxRetries {
 		err := s.client.Watch(ctx, func(tx *goredis.Tx) error {
+			ttl := time.Until(until)
+			if ttl <= 0 {
+				return nil
+			}
 			if curVal, err := tx.Get(ctx, key).Result(); err == nil {
 				if curNano, parseErr := strconv.ParseInt(
 					curVal,
