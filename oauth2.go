@@ -89,7 +89,7 @@ func GenerateOAuth2AuthorizeURL(opts OAuth2AuthorizeURLOptions) string {
 	}
 
 	if opts.Permissions != 0 {
-		query.Set("permissions", strconv.FormatInt(int64(opts.Permissions), 10))
+		query.Set("permissions", strconv.FormatUint(uint64(opts.Permissions), 10))
 	}
 
 	if opts.Prompt != "" {

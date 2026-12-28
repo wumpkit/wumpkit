@@ -16,6 +16,7 @@ package wumpkit
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,7 +33,9 @@ func (r *requester) ExchangeOAuth2Code(
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", code)
-	form.Set("redirect_uri", redirectURI)
+	if redirectURI != "" {
+		form.Set("redirect_uri", redirectURI)
+	}
 	form.Set("client_id", clientID.String())
 	form.Set("client_secret", clientSecret)
 
@@ -183,7 +186,10 @@ func (r *requester) RevokeOAuth2Token(
 	if err != nil {
 		return err
 	}
-	defer body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(body, 64<<10))
+		_ = body.Close()
+	}()
 	return nil
 }
 

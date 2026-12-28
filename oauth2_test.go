@@ -274,3 +274,32 @@ func TestOAuth2_FetchCurrentAuthorization(t *testing.T) {
 	assert.Contains(t, info.Scopes, wumpkit.OAuth2ScopeIdentify)
 	assert.Contains(t, info.Scopes, wumpkit.OAuth2ScopeGuilds)
 }
+
+func TestOAuth2_EmptyRedirectURIOmittedAndUnsignedPermissions(t *testing.T) {
+	var capturedForm url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bodyBytes, _ := io.ReadAll(r.Body)
+		capturedForm, _ = url.ParseQuery(string(bodyBytes))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"tok","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer server.Close()
+
+	client := wumpkit.New(
+		context.Background(),
+		wumpkit.WithRESTConfig(wumpkit.RequesterConfig{BaseURL: server.URL}),
+	)
+
+	_, err := client.ExchangeOAuth2Code(context.Background(), 123, "sec", "code", "")
+	require.NoError(t, err)
+	assert.False(t, capturedForm.Has("redirect_uri"), "empty redirect_uri must be omitted")
+
+	highBit := wumpkit.Permissions(1) << 63
+	authURL := wumpkit.GenerateOAuth2AuthorizeURL(wumpkit.OAuth2AuthorizeURLOptions{
+		ClientID:    123,
+		Permissions: highBit,
+	})
+	parsed, err := url.Parse(authURL)
+	require.NoError(t, err)
+	assert.Equal(t, "9223372036854775808", parsed.Query().Get("permissions"))
+}
