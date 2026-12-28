@@ -1501,6 +1501,38 @@ type ResolvedThread struct {
 	Permissions Permissions `json:"permissions"`
 }
 
+var (
+	_ json.Marshaler   = (*ResolvedThread)(nil)
+	_ json.Unmarshaler = (*ResolvedThread)(nil)
+)
+
+func (c *ResolvedThread) MarshalJSON() ([]byte, error) {
+	type NoMethod ThreadChannel
+	return json.Marshal(struct {
+		*NoMethod
+		RateLimitPerUser int         `json:"rate_limit_per_user"`
+		Permissions      Permissions `json:"permissions"`
+	}{
+		NoMethod:         (*NoMethod)(&c.ThreadChannel),
+		RateLimitPerUser: int(c.RateLimitPerUser / time.Second),
+		Permissions:      c.Permissions,
+	})
+}
+
+func (c *ResolvedThread) UnmarshalJSON(buf []byte) error {
+	if err := c.ThreadChannel.UnmarshalJSON(buf); err != nil {
+		return err
+	}
+	var perms struct {
+		Permissions Permissions `json:"permissions"`
+	}
+	if err := json.Unmarshal(buf, &perms); err != nil {
+		return err
+	}
+	c.Permissions = perms.Permissions
+	return nil
+}
+
 type VideoQualityModes int
 
 const (

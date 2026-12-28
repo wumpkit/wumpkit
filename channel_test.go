@@ -159,7 +159,7 @@ func TestChannel_ObfuscatedChannel(t *testing.T) {
 	assert.True(t, tc.IsObfuscated())
 	assert.True(t, IsChannelObfuscated(tc))
 	assert.False(t, IsChannelObfuscated(nil))
-	assert.False(t, IsChannelObfuscated(&DMChannel{ChannelFields: ChannelFields{ID: 1}}))
+	assert.False(t, IsChannelObfuscated(&DMChannel{ID: 1}))
 
 	perms := tc.PermissionsFor(PermissionViewChannel|PermissionSendMessages, Member{
 		ID:      5,
@@ -211,4 +211,27 @@ func TestUnmarshalChannel_NilOnError(t *testing.T) {
 		assert.Error(t, err, "type=%d", typ)
 		assert.Nil(t, ch, "type=%d", typ)
 	}
+}
+
+func TestResolvedThread_PermissionsRoundTrip(t *testing.T) {
+	raw := `{"id":"101","type":11,"guild_id":"10","parent_id":"20","name":"help","rate_limit_per_user":5,"permissions":"2048"}`
+	var rt ResolvedThread
+	require.NoError(t, json.Unmarshal([]byte(raw), &rt))
+	assert.Equal(t, Snowflake(101), rt.ID)
+	assert.Equal(t, 5*time.Second, rt.RateLimitPerUser)
+	assert.Equal(t, PermissionSendMessages, rt.Permissions)
+
+	encoded, err := json.Marshal(&rt)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"permissions":"2048"`)
+	assert.Contains(t, string(encoded), `"rate_limit_per_user":5`)
+
+	var rt2 ResolvedThread
+	require.NoError(t, json.Unmarshal(encoded, &rt2))
+	assert.Equal(t, PermissionSendMessages, rt2.Permissions)
+	assert.Equal(t, 5*time.Second, rt2.RateLimitPerUser)
+
+	// Reusing struct clears stale Permissions when omitted.
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"102","type":11}`), &rt))
+	assert.Equal(t, Permissions(0), rt.Permissions)
 }
