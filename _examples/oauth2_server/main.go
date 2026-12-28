@@ -35,9 +35,12 @@ func main() {
 		loginURL := wumpkit.GenerateOAuth2AuthorizeURL(wumpkit.OAuth2AuthorizeURLOptions{
 			ClientID:    clientID,
 			RedirectURI: redirectURI,
-			Scopes:      []wumpkit.OAuth2Scope{wumpkit.OAuth2ScopeIdentify, wumpkit.OAuth2ScopeGuilds},
-			State:       "random_security_state",
-			Prompt:      "consent",
+			Scopes: []wumpkit.OAuth2Scope{
+				wumpkit.OAuth2ScopeIdentify,
+				wumpkit.OAuth2ScopeGuilds,
+			},
+			State:  "random_security_state",
+			Prompt: "consent",
 		})
 
 		inviteURL := wumpkit.GenerateBotInviteURL(
@@ -68,14 +71,22 @@ func main() {
 		// exchange authorization code for OAuth2 tokens
 		tokens, err := client.ExchangeOAuth2Code(ctx, clientID, clientSecret, code, redirectURI)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("Failed exchanging code: %v", err), http.StatusInternalServerError)
+			http.Error(
+				w,
+				fmt.Sprintf("Failed exchanging code: %v", err),
+				http.StatusInternalServerError,
+			)
 			return
 		}
 
 		// fetch user authorization information using the access token
 		authInfo, err := client.FetchCurrentAuthorization(ctx, tokens.AccessToken)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("Failed fetching authorization: %v", err), http.StatusInternalServerError)
+			http.Error(
+				w,
+				fmt.Sprintf("Failed fetching authorization: %v", err),
+				http.StatusInternalServerError,
+			)
 			return
 		}
 

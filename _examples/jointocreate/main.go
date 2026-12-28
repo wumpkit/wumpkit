@@ -82,11 +82,15 @@ func main() {
 		if event.NewState.ChannelID == GeneratorChannelID && event.NewState.Member.ID != 0 {
 			displayName := event.NewState.Member.DisplayName()
 
-			tempChannel, err := bot.CreateChannel(ctx, event.NewState.GuildID, wumpkit.CreateChannelOptions{
-				Name:     displayName,
-				Type:     wumpkit.ChannelTypeGuildVoice,
-				ParentID: 1396267977074016429,
-			})
+			tempChannel, err := bot.CreateChannel(
+				ctx,
+				event.NewState.GuildID,
+				wumpkit.CreateChannelOptions{
+					Name:     displayName,
+					Type:     wumpkit.ChannelTypeGuildVoice,
+					ParentID: 1396267977074016429,
+				},
+			)
 			if err != nil {
 				logger.Error("failed to create temporary channel", "error", err)
 				return
@@ -99,9 +103,14 @@ func main() {
 			})
 
 			// move User to Created Channel
-			_, _ = bot.ModifyMember(ctx, event.NewState.GuildID, event.NewState.Member.ID, wumpkit.ModifyMemberOptions{
-				ChannelID: tempChannel.GetID(),
-			})
+			_, _ = bot.ModifyMember(
+				ctx,
+				event.NewState.GuildID,
+				event.NewState.Member.ID,
+				wumpkit.ModifyMemberOptions{
+					ChannelID: tempChannel.GetID(),
+				},
+			)
 			return
 		}
 

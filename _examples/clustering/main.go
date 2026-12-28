@@ -90,15 +90,20 @@ func main() {
 	sharedRateLimitStore := redis.NewRedisRateLimitStore(rdb, "mybot:ratelimit:")
 	sharedIdentifyLimiter := redis.NewRedisShardsIdentifyRateLimiter(
 		rdb,
-		redis.WithIdentifyMaxConcurrency(1), // adjust if your bot has large-bot sharding max_concurrency > 1
+		redis.WithIdentifyMaxConcurrency(
+			1,
+		), // adjust if your bot has large-bot sharding max_concurrency > 1
 		redis.WithIdentifyInterval(5*time.Second),
 		redis.WithIdentifyKey("mybot:identify:slots"),
 	)
-	sharedCache := redis.NewRedisCacheManager(rdb, redis.WithRedisCacheConfig(redis.RedisCacheConfig{
-		Prefix:     "mybot:cache:",
-		Flags:      wumpkit.CacheFlagsAll,
-		DefaultTTL: 12 * time.Hour,
-	}))
+	sharedCache := redis.NewRedisCacheManager(
+		rdb,
+		redis.WithRedisCacheConfig(redis.RedisCacheConfig{
+			Prefix:     "mybot:cache:",
+			Flags:      wumpkit.CacheFlagsAll,
+			DefaultTTL: 12 * time.Hour,
+		}),
+	)
 
 	bot := wumpkit.New(
 		ctx,

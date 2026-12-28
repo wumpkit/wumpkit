@@ -146,7 +146,11 @@ func sendInteractiveMenu(ctx context.Context, bot *wumpkit.Client, channelID wum
 	}
 }
 
-func sendComponentsV2Message(ctx context.Context, bot *wumpkit.Client, channelID wumpkit.Snowflake) {
+func sendComponentsV2Message(
+	ctx context.Context,
+	bot *wumpkit.Client,
+	channelID wumpkit.Snowflake,
+) {
 	section, err := wumpkit.NewSectionBuilder().
 		AddComponent(
 			wumpkit.NewTextDisplayBuilder().

@@ -22,7 +22,9 @@ func main() {
 		log.Fatal("DISCORD_TOKEN environment variable is required")
 	}
 	if publicKey == "" {
-		log.Fatal("DISCORD_PUBLIC_KEY environment variable is required (found in Discord Developer Portal -> General Information)")
+		log.Fatal(
+			"DISCORD_PUBLIC_KEY environment variable is required (found in Discord Developer Portal -> General Information)",
+		)
 	}
 
 	// create client with Bot Token and Application Public Key
@@ -33,16 +35,24 @@ func main() {
 	)
 
 	// 1. handle Webhook Events (APPLICATION_AUTHORIZED, APPLICATION_DEAUTHORIZED, ENTITLEMENT_CREATE, etc.)
-	bot.OnApplicationAuthorized(func(ctx context.Context, event wumpkit.ApplicationAuthorizedEvent) {
-		log.Printf("App authorized by user %s (ID: %s)", event.User.Username, event.User.ID)
-	})
+	bot.OnApplicationAuthorized(
+		func(ctx context.Context, event wumpkit.ApplicationAuthorizedEvent) {
+			log.Printf("App authorized by user %s (ID: %s)", event.User.Username, event.User.ID)
+		},
+	)
 
-	bot.OnApplicationDeauthorized(func(ctx context.Context, event wumpkit.ApplicationDeauthorizedEvent) {
-		log.Printf("App deauthorized by user %s (ID: %s)", event.User.Username, event.User.ID)
-	})
+	bot.OnApplicationDeauthorized(
+		func(ctx context.Context, event wumpkit.ApplicationDeauthorizedEvent) {
+			log.Printf("App deauthorized by user %s (ID: %s)", event.User.Username, event.User.ID)
+		},
+	)
 
 	bot.OnEntitlementCreate(func(ctx context.Context, event wumpkit.EntitlementCreateEvent) {
-		log.Printf("New entitlement created! SKU ID: %s, User ID: %s", event.Entitlement.SkuID, event.Entitlement.UserID)
+		log.Printf(
+			"New entitlement created! SKU ID: %s, User ID: %s",
+			event.Entitlement.SkuID,
+			event.Entitlement.UserID,
+		)
 	})
 
 	// 2. handle Slash Commands & Component Interactions over HTTP
@@ -66,14 +76,17 @@ func main() {
 
 			case "serverless":
 				_ = bot.RespondMessage(ctx, cmd, fmt.Sprintf(
-					"Running Webhook Events server on port :%s with ED25519 signature verification.", port,
+					"Running Webhook Events server on port :%s with ED25519 signature verification.",
+					port,
 				))
 			}
 		}
 	})
 
 	log.Printf("Starting Discord Webhook Events Server on :%s...", port)
-	log.Printf("Configure your Webhook Events URL in the Discord Developer Portal to: https://your-domain.com/events")
+	log.Printf(
+		"Configure your Webhook Events URL in the Discord Developer Portal to: https://your-domain.com/events",
+	)
 
 	// Starting modes:
 	//
@@ -87,7 +100,10 @@ func main() {
 	// option C: Start as a traditional WebSocket Gateway bot instead
 	//           err := bot.StartGatewayWithSignals()
 
-	if err := bot.StartWebhookEventsWithSignals(":"+port, wumpkit.WithWebhookEventsPath("/events")); err != nil {
+	if err := bot.StartWebhookEventsWithSignals(
+		":"+port,
+		wumpkit.WithWebhookEventsPath("/events"),
+	); err != nil {
 		log.Fatalf("Server error: %v", err)
 	}
 }
