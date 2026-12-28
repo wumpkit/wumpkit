@@ -33,7 +33,7 @@ const (
 // Reference: https://discord.com/developers/docs/resources/channel#attachment-object
 type Attachment struct {
 	// ID is the unique Discord snowflake ID of this attachment.
-	ID Snowflake `json:"id,omitempty"`
+	ID Snowflake `json:"id"`
 
 	// Filename is the name of the attached file.
 	Filename string `json:"filename"`
