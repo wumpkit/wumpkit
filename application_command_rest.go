@@ -166,6 +166,9 @@ func (r *requester) BulkOverwriteGlobalApplicationCommands(
 	appID Snowflake,
 	cmds []ApplicationCommand,
 ) ([]ApplicationCommand, error) {
+	if cmds == nil {
+		cmds = []ApplicationCommand{}
+	}
 	payload, err := json.Marshal(cmds)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal commands: %w", err)
@@ -321,6 +324,9 @@ func (r *requester) BulkOverwriteGuildApplicationCommands(
 	appID, guildID Snowflake,
 	cmds []ApplicationCommand,
 ) ([]ApplicationCommand, error) {
+	if cmds == nil {
+		cmds = []ApplicationCommand{}
+	}
 	payload, err := json.Marshal(cmds)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal commands: %w", err)
