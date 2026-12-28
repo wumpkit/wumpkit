@@ -72,6 +72,9 @@ func IsSnowflake(str string) bool {
 //   - /interactions/{id}/{token}/callback
 //   - /webhooks/{id}/{interaction_id}/... (webhook followups with decoded interaction tokens)
 func IsInteractionRoute(bucketPath string) bool {
+	if _, path, ok := strings.Cut(bucketPath, " "); ok {
+		bucketPath = path
+	}
 	return strings.HasPrefix(bucketPath, "/interactions/") ||
 		isWebhookInteractionFollowup(bucketPath)
 }
@@ -119,6 +122,8 @@ func isWebhookInteractionFollowup(path string) bool {
 // represent independent rate limit buckets. Minor parameters (message_id, role_id, etc.) are
 // replaced with "!" since they share buckets within their major parameter scope.
 func NormalizeRoute(url string, method string) string {
+	method = strings.ToUpper(method)
+
 	// 1. strip Query String
 	if qIdx := strings.IndexByte(url, '?'); qIdx != -1 {
 		url = url[:qIdx]
@@ -128,10 +133,10 @@ func NormalizeRoute(url string, method string) string {
 	var cleanPath string
 	if strings.HasPrefix(url, "/api/v") {
 		rest := url[6:]
-		if slashIdx := strings.IndexByte(rest, '/'); slashIdx != -1 {
-			cleanPath = rest[slashIdx+1:]
+		if _, after, ok := strings.Cut(rest, "/"); ok {
+			cleanPath = after
 		} else {
-			cleanPath = rest
+			cleanPath = ""
 		}
 	} else if strings.HasPrefix(url, "/api/") {
 		cleanPath = url[5:]
@@ -141,32 +146,43 @@ func NormalizeRoute(url string, method string) string {
 		cleanPath = url
 	}
 
-	// 3. tokenize path segments into stack array (max depth 16)
+	// 3. tokenize path segments into stack array (max depth 16), skipping empty segments
+	// to normalize double and trailing slashes
 	var parts [16]string
 	numParts := 0
 	rem := cleanPath
 	for len(rem) > 0 && numParts < 16 {
+		var seg string
 		if slashIdx := strings.IndexByte(rem, '/'); slashIdx != -1 {
-			parts[numParts] = rem[:slashIdx]
+			seg = rem[:slashIdx]
 			rem = rem[slashIdx+1:]
 		} else {
-			parts[numParts] = rem
+			seg = rem
 			rem = ""
 		}
+		if seg == "" {
+			continue
+		}
+		parts[numParts] = seg
 		numParts++
 	}
 
-	if numParts <= 1 {
-		if strings.HasPrefix(cleanPath, "/") {
-			return cleanPath
-		}
-		return "/" + cleanPath
-	}
-
-	// build normalized bucket
+	// build normalized bucket keyed by HTTP method + canonical route path
 	var b strings.Builder
-	b.Grow(len(url) + 16)
+	b.Grow(len(method) + 1 + len(url) + 16)
+	if method != "" {
+		b.WriteString(method)
+		b.WriteByte(' ')
+	}
 	b.WriteByte('/')
+
+	if numParts == 0 {
+		return b.String()
+	}
+	if numParts == 1 {
+		b.WriteString(parts[0])
+		return b.String()
+	}
 
 	var currMajor string
 
@@ -252,15 +268,16 @@ func NormalizeRoute(url string, method string) string {
 
 				// interaction token: decode to extract the interaction snowflake ID
 				// so interaction followup webhooks resolve to a per-interaction bucket
-				padded := part
-				if remLen := len(part) % 4; remLen != 0 {
-					padded += strings.Repeat("=", 4-remLen)
+				unpadded := strings.TrimRight(part, "=")
+				decoded, err := base64.RawURLEncoding.DecodeString(unpadded)
+				if err != nil {
+					decoded, err = base64.RawStdEncoding.DecodeString(unpadded)
 				}
 
 				var interactionID string
-				if decoded, err := base64.StdEncoding.DecodeString(padded); err == nil {
+				if err == nil {
 					split := strings.Split(string(decoded), ":")
-					if len(split) > 1 {
+					if len(split) > 1 && IsSnowflake(split[1]) {
 						interactionID = split[1]
 					}
 				}

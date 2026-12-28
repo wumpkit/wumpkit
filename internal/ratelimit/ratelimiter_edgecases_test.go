@@ -33,193 +33,197 @@ func TestEdgeCases_RouteNormalizationExhaustive(t *testing.T) {
 		want   string
 	}{
 		// 1. guild Major
-		{"/api/v10/guilds/103039963636301824", "GET", "/guilds/103039963636301824"},
+		{"/api/v10/guilds/103039963636301824", "GET", "GET /guilds/103039963636301824"},
 		{
 			"/api/v9/guilds/103039963636301824/channels",
 			"GET",
-			"/guilds/103039963636301824/channels",
+			"GET /guilds/103039963636301824/channels",
 		},
 		{
 			"/api/v10/guilds/999999999999999999/channels",
 			"GET",
-			"/guilds/999999999999999999/channels",
+			"GET /guilds/999999999999999999/channels",
 		},
-		{"/api/v10/guilds/103039963636301824/roles", "GET", "/guilds/103039963636301824/roles"},
+		{"/api/v10/guilds/103039963636301824/roles", "GET", "GET /guilds/103039963636301824/roles"},
 		{
 			"/api/v10/guilds/103039963636301824/roles/103039963636301825",
 			"PATCH",
-			"/guilds/103039963636301824/roles/!",
+			"PATCH /guilds/103039963636301824/roles/!",
 		},
 		{
 			"/api/v10/guilds/103039963636301824/members/103039963636301825",
 			"GET",
-			"/guilds/103039963636301824/members/!",
+			"GET /guilds/103039963636301824/members/!",
 		},
 		{
 			"/api/v10/guilds/103039963636301824/bans/103039963636301825",
 			"GET",
-			"/guilds/103039963636301824/bans/!",
+			"GET /guilds/103039963636301824/bans/!",
 		},
 		{
 			"/api/v10/guilds/103039963636301824/emojis/103039963636301825",
 			"GET",
-			"/guilds/103039963636301824/emojis/!",
+			"GET /guilds/103039963636301824/emojis/!",
 		},
-		{"/api/v10/guilds/templates/103039963636301824", "GET", "/guilds/templates/!"},
+		{"/api/v10/guilds/templates/103039963636301824", "GET", "GET /guilds/templates/!"},
 
-		// 2. channel Major (numParts == 2, preserves channel_id as major parameter)
-		{"/api/v10/channels/203039963636301824", "GET", "/channels/203039963636301824"},
-		{"/api/v10/channels/203039963636301824", "DELETE", "/channels/203039963636301824"},
-		{"/api/v10/channels/203039963636301824", "PATCH", "/channels/203039963636301824"},
+		// 2. channel Major (numParts == 2, preserves channel_id as major parameter, distinguishes methods)
+		{"/api/v10/channels/203039963636301824", "GET", "GET /channels/203039963636301824"},
+		{"/api/v10/channels/203039963636301824", "DELETE", "DELETE /channels/203039963636301824"},
+		{"/api/v10/channels/203039963636301824", "PATCH", "PATCH /channels/203039963636301824"},
 
 		// 3. channel Sub-resources
-		{"/api/v10/channels/203039963636301824/pins", "GET", "/channels/203039963636301824/pins"},
+		{
+			"/api/v10/channels/203039963636301824/pins",
+			"GET",
+			"GET /channels/203039963636301824/pins",
+		},
 		{
 			"/api/v10/channels/203039963636301824/messages",
 			"GET",
-			"/channels/203039963636301824/messages",
+			"GET /channels/203039963636301824/messages",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages",
 			"POST",
-			"/channels/203039963636301824/messages",
+			"POST /channels/203039963636301824/messages",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/bulk-delete",
 			"POST",
-			"/channels/203039963636301824/messages/bulk-delete",
+			"POST /channels/203039963636301824/messages/bulk-delete",
 		},
 		{
 			"/api/v10/channels/203039963636301824/permissions/103039963636301825",
 			"PUT",
-			"/channels/203039963636301824/permissions/!",
+			"PUT /channels/203039963636301824/permissions/!",
 		},
 		{
 			"/api/v10/channels/203039963636301824/invites",
 			"GET",
-			"/channels/203039963636301824/invites",
+			"GET /channels/203039963636301824/invites",
 		},
 		{
 			"/api/v10/channels/203039963636301824/threads",
 			"POST",
-			"/channels/203039963636301824/threads",
+			"POST /channels/203039963636301824/threads",
 		},
 
 		// 4. message Deletion Age Rules
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d,
 			"DELETE",
-			"/channels/203039963636301824/messages/!14dmsg",
+			"DELETE /channels/203039963636301824/messages/!14dmsg",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + new5s,
 			"DELETE",
-			"/channels/203039963636301824/messages/!10smsg",
+			"DELETE /channels/203039963636301824/messages/!10smsg",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + mid2d,
 			"DELETE",
-			"/channels/203039963636301824/messages/!",
+			"DELETE /channels/203039963636301824/messages/!",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d,
 			"GET",
-			"/channels/203039963636301824/messages/!",
+			"GET /channels/203039963636301824/messages/!",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d,
 			"PATCH",
-			"/channels/203039963636301824/messages/!",
+			"PATCH /channels/203039963636301824/messages/!",
 		},
 
 		// 5. reactions
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d + "/reactions/%F0%9F%98%8B",
 			"GET",
-			"/channels/203039963636301824/messages/!/reactions/!/!",
+			"GET /channels/203039963636301824/messages/!/reactions/!/!",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d + "/reactions/customEmoji:103039963636301825",
 			"GET",
-			"/channels/203039963636301824/messages/!/reactions/!/!",
+			"GET /channels/203039963636301824/messages/!/reactions/!/!",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d + "/reactions/%F0%9F%98%8B/@me",
 			"PUT",
-			"/channels/203039963636301824/messages/!/reactions/!modify",
+			"PUT /channels/203039963636301824/messages/!/reactions/!modify",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d + "/reactions/%F0%9F%98%8B/@me",
 			"DELETE",
-			"/channels/203039963636301824/messages/!/reactions/!modify",
+			"DELETE /channels/203039963636301824/messages/!/reactions/!modify",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d + "/reactions/%F0%9F%98%8B/103039963636301825",
 			"DELETE",
-			"/channels/203039963636301824/messages/!/reactions/!modify",
+			"DELETE /channels/203039963636301824/messages/!/reactions/!modify",
 		},
 		{
 			"/api/v10/channels/203039963636301824/messages/" + old15d + "/reactions",
 			"DELETE",
-			"/channels/203039963636301824/messages/!/reactions/!modify",
+			"DELETE /channels/203039963636301824/messages/!/reactions/!modify",
 		},
 
 		// 6. webhooks & Followup Messages
-		{"/api/v10/webhooks/203039963636301824", "GET", "/webhooks/203039963636301824"},
+		{"/api/v10/webhooks/203039963636301824", "GET", "GET /webhooks/203039963636301824"},
 		{
 			"/api/v10/webhooks/203039963636301824/VSOzAqY1OZFF5WJVtbIzFtmjGupk-84Hn0A_ZzToF_CHsPIeCk0Q9Uok_mjxR0dNtApI",
 			"POST",
-			"/webhooks/203039963636301824/!",
+			"POST /webhooks/203039963636301824/!",
 		},
 		{
 			"/api/v10/webhooks/203039963636301824/aW50ZXJhY3Rpb246MTEwMzA0OTQyMDkzMDU2ODMyMjpOZUllWHdNU2J4RXBFMHVYRjBpU0pHMDdEb3BhM3ZlYklBODlMUmtlUXlRbzlpZzYyTnpLU0dqdWlyVlBvZnBSUlJHbUJHYlJ0N29MbE9KQUJVTFk4bTR4UzFtZEpEeXJyY0hBUERmTEhKVE9wRkNzU1FFWUkwTnlpWFY2WHdrRg/messages/@original",
 			"POST",
-			"/webhooks/203039963636301824/1103049420930568322/messages/@original",
+			"POST /webhooks/203039963636301824/1103049420930568322/messages/@original",
 		},
 
 		// 7. invites
-		{"/api/v10/invites/discord-developers", "GET", "/invites/!"},
-		{"/api/v10/invites/103039963636301824", "GET", "/invites/!"},
+		{"/api/v10/invites/discord-developers", "GET", "GET /invites/!"},
+		{"/api/v10/invites/103039963636301824", "GET", "GET /invites/!"},
 
 		// 8. interactions
 		{
 			"/api/v10/interactions/203039963636301824/aW50ZXJhY3Rpb246ODg3NTU5MDA01AY4NTUxNDU0OnZwS3QycDhvREk2aVF3U1BqN2prcXBkRmNqNlp4VEhGRjZvSVlXSGh4WG4yb3l6Z3B6NTBPNVc3OHphV05OULLMOHBMa2RTZmVKd3lzVDA2b2h3OTUxaFJ4QlN0dkxXallPcmhnSHNJb0tSV0M5ZzY1NkN4VGRvemFOSHY4b05c/callback",
 			"POST",
-			"/interactions/203039963636301824/!/callback",
+			"POST /interactions/203039963636301824/!/callback",
 		},
 
 		// 9. application Commands
 		{
 			"/api/v10/applications/103039963636301824/commands",
 			"GET",
-			"/applications/103039963636301824/commands",
+			"GET /applications/103039963636301824/commands",
 		},
 		{
 			"/api/v10/applications/103039963636301824/commands/103039963636301825",
 			"DELETE",
-			"/applications/103039963636301824/commands/!",
+			"DELETE /applications/103039963636301824/commands/!",
 		},
 		{
 			"/api/v10/applications/103039963636301824/guilds/103039963636301825/commands",
 			"GET",
-			"/applications/103039963636301824/guilds/!/commands",
+			"GET /applications/103039963636301824/guilds/!/commands",
 		},
 		{
 			"/api/v10/applications/103039963636301824/guilds/103039963636301825/commands/103039963636301826",
 			"GET",
-			"/applications/103039963636301824/guilds/!/commands/!",
+			"GET /applications/103039963636301824/guilds/!/commands/!",
 		},
 
 		// 10. query Parameters & Unversioned
 		{
 			"/api/v10/channels/203039963636301824/messages?limit=50&around=103039963636301825",
 			"GET",
-			"/channels/203039963636301824/messages",
+			"GET /channels/203039963636301824/messages",
 		},
 		{
 			"/channels/203039963636301824/messages?limit=50",
 			"GET",
-			"/channels/203039963636301824/messages",
+			"GET /channels/203039963636301824/messages",
 		},
 	}
 
@@ -369,13 +373,11 @@ func TestEdgeCases_ConcurrentQuotaExhaustionAndSerialization(t *testing.T) {
 
 	start := time.Now()
 	for range totalCallers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			err := limiter.Wait(ctx, route, "POST")
 			assert.NoError(t, err)
 			executedCount.Add(1)
-		}()
+		})
 	}
 
 	wg.Wait()
