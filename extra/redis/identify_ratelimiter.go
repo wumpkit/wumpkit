@@ -121,7 +121,8 @@ func (r *RedisShardsIdentifyRateLimiter) WaitShard(ctx context.Context, shardID 
 	bucketKey := r.bucketKey(bucket)
 
 	// execute atomic slot reservation in Redis (evaluated with server-side time)
-	res, err := identifyScript.Run(ctx, r.client, []string{bucketKey}, int(r.interval.Milliseconds())).
+	intervalMS := max(1, int(r.interval.Milliseconds()))
+	res, err := identifyScript.Run(ctx, r.client, []string{bucketKey}, intervalMS).
 		Int64()
 	if err != nil {
 		return err

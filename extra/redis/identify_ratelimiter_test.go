@@ -67,7 +67,7 @@ func TestRedisShardsIdentifyRateLimiter_ConcurrentBuckets(t *testing.T) {
 	// they should all identify concurrently at the same time without waiting on each other!
 	start := time.Now()
 	var wg sync.WaitGroup
-	for shardID := 0; shardID < 4; shardID++ {
+	for shardID := range 4 {
 		wg.Add(1)
 		go func(sID int) {
 			defer wg.Done()
