@@ -99,6 +99,9 @@ func (r *requester) ListGuildEmojis(ctx context.Context, guildID Snowflake) ([]E
 			)
 		return nil, err
 	}
+	for i := range emojis {
+		emojis[i].GuildID = guildID
+	}
 	return emojis, nil
 }
 
@@ -131,6 +134,7 @@ func (r *requester) FetchGuildEmoji(
 			)
 		return Emoji{}, err
 	}
+	emoji.GuildID = guildID
 	return emoji, nil
 }
 
