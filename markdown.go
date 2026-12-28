@@ -106,7 +106,11 @@ func BlockQuote(text string) string {
 
 // Subtext wraps text in small subtext format (-# text).
 func Subtext(text string) string {
-	return "-# " + text
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		lines[i] = "-# " + l
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Heading formats text as a markdown heading with levels 1 (#), 2 (##), or 3 (###).

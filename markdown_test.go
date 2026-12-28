@@ -32,6 +32,7 @@ func TestMarkdown_Formatting(t *testing.T) {
 	assert.Equal(t, "> quote line", BlockQuote("quote line"))
 	assert.Equal(t, "> line 1\n> line 2", BlockQuote("line 1\nline 2"))
 	assert.Equal(t, "-# small note", Subtext("small note"))
+	assert.Equal(t, "-# line 1\n-# line 2", Subtext("line 1\nline 2"))
 	assert.Equal(t, "# Title", Heading(1, "Title"))
 	assert.Equal(t, "## Subtitle", Heading(2, "Subtitle"))
 	assert.Equal(t, "### Section", Heading(3, "Section"))
