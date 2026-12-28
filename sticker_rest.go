@@ -177,11 +177,9 @@ func (r *requester) CreateGuildSticker(
 	opts CreateGuildStickerOptions,
 ) (Sticker, error) {
 	extra := map[string]string{
-		"name": opts.Name,
-		"tags": opts.Tags,
-	}
-	if opts.Description != "" {
-		extra["description"] = opts.Description
+		"name":        opts.Name,
+		"description": opts.Description,
+		"tags":        opts.Tags,
 	}
 
 	body, err := r.DoMultipartRequest(ctx, MultipartRequest{
