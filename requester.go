@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"mime/multipart"
 	"net"
@@ -32,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wumpkit/wumpkit/internal/ratelimit"
 )
@@ -50,6 +52,10 @@ const (
 	headerAccept        = "Accept"
 	headerRetryAfter    = "Retry-After"
 	contentTypeJSON     = "application/json"
+	maxRetryAfter       = 5 * time.Minute
+	maxErrorBodyBytes   = 1 << 20
+	drainBodyBytes      = 64 << 10
+	maxAuditReasonLen   = 512
 )
 
 var defaultUserAgent = "DiscordBot (https://github.com/wumpkit/wumpkit, " + libraryVersion() + ")"
@@ -226,6 +232,16 @@ func (r *requester) Shutdown() {
 	}
 }
 
+// isIdempotentMethod reports whether retrying the HTTP method on transient 5xx or network errors is safe.
+func isIdempotentMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut:
+		return true
+	default:
+		return false
+	}
+}
+
 // isRetryableStatus checks if an HTTP response status code indicates a temporary failure worth retrying.
 func isRetryableStatus(code int) bool {
 	switch code {
@@ -239,6 +255,49 @@ func isRetryableStatus(code int) bool {
 	default:
 		return false
 	}
+}
+
+func parseRetryAfterSeconds(s float64) (time.Duration, bool) {
+	if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
+		return 0, false
+	}
+	if s > maxRetryAfter.Seconds() {
+		return maxRetryAfter, true
+	}
+	return time.Duration(s * float64(time.Second)), true
+}
+
+func parseRateLimitResponse(retryAfterHeader string, body []byte) (time.Duration, bool) {
+	sleepDuration := 500 * time.Millisecond
+	hasDuration := false
+	isGlobal := false
+
+	if retryAfterHeader != "" {
+		if s, err := strconv.ParseFloat(retryAfterHeader, 64); err == nil {
+			if d, ok := parseRetryAfterSeconds(s); ok {
+				sleepDuration = d
+				hasDuration = true
+			}
+		}
+	}
+
+	if len(body) > 0 {
+		var rateLimitPayload struct {
+			Message    string  `json:"message"`
+			RetryAfter float64 `json:"retry_after"`
+			Global     bool    `json:"global"`
+		}
+		if err := json.Unmarshal(body, &rateLimitPayload); err == nil {
+			isGlobal = rateLimitPayload.Global
+			if !hasDuration {
+				if d, ok := parseRetryAfterSeconds(rateLimitPayload.RetryAfter); ok {
+					sleepDuration = d
+				}
+			}
+		}
+	}
+
+	return sleepDuration, isGlobal
 }
 
 // computeBackoff calculates an exponential backoff duration with randomized jitter to eliminate thundering herds.
@@ -261,9 +320,12 @@ func computeBackoff(attempt int, baseDelay, maxDelay time.Duration) time.Duratio
 var filenameQuoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\r", "", "\n", "")
 
 func encodeAuditLogReason(reason string) string {
+	if utf8.RuneCountInString(reason) > maxAuditReasonLen {
+		reason = string([]rune(reason)[:maxAuditReasonLen])
+	}
 	for i := range len(reason) {
 		b := reason[i]
-		if b < 0x20 || b >= 0x7f {
+		if b < 0x20 || b >= 0x7f || b == '%' {
 			return url.PathEscape(reason)
 		}
 	}
@@ -365,7 +427,7 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 		// set Content-Type
 		if req.ContentType != "" {
 			httpRequest.Header.Set(headerContentType, req.ContentType)
-		} else if len(req.Body) > 0 || req.Method == http.MethodPost || req.Method == http.MethodPatch || req.Method == http.MethodPut {
+		} else if len(req.Body) > 0 {
 			httpRequest.Header.Set(headerContentType, contentTypeJSON)
 		}
 
@@ -392,8 +454,14 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 		}
 
 		if err != nil {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			if !isIdempotentMethod(req.Method) {
+				return nil, err
 			}
 			lastErr = err
 			if i == r.config.MaxRetries {
@@ -418,7 +486,7 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 			return resp.Body, nil
 		}
 
-		bodyBytes, _ := io.ReadAll(resp.Body)
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 		_ = resp.Body.Close()
 		lastStatus = resp.StatusCode
 		lastBody = bodyBytes
@@ -428,38 +496,31 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 			return nil, newDiscordRestError(resp.StatusCode, bodyBytes)
 		}
 
-		if i == r.config.MaxRetries {
-			break
+		// non-idempotent methods must not be retried on 5xx / 524 errors
+		if resp.StatusCode != http.StatusTooManyRequests && !isIdempotentMethod(req.Method) {
+			return nil, newDiscordRestError(resp.StatusCode, bodyBytes)
 		}
 
-		// rate limited (429): sleep according to retry-after header or json body with small jitter
+		// rate limited (429): parse retry-after and global flag even on final attempt
 		if resp.StatusCode == http.StatusTooManyRequests {
-			sleepDuration := 500 * time.Millisecond
-			if retryAfterHeader := resp.Header.Get(headerRetryAfter); retryAfterHeader != "" {
-				if s, parseErr := strconv.ParseFloat(
-					retryAfterHeader,
-					64,
-				); parseErr == nil &&
-					s > 0 {
-					sleepDuration = time.Duration(s * float64(time.Second))
-				}
-			} else {
-				// parse json response body fallback for retry_after
-				var rateLimitPayload struct {
-					Message    string  `json:"message"`
-					RetryAfter float64 `json:"retry_after"`
-					Global     bool    `json:"global"`
-				}
-				if err := json.Unmarshal(
-					bodyBytes,
-					&rateLimitPayload,
-				); err == nil &&
-					rateLimitPayload.RetryAfter > 0 {
-					sleepDuration = time.Duration(
-						rateLimitPayload.RetryAfter * float64(time.Second),
-					)
-				}
+			sleepDuration, isGlobal := parseRateLimitResponse(
+				resp.Header.Get(headerRetryAfter),
+				bodyBytes,
+			)
+			if isGlobal && resp.Header.Get("X-RateLimit-Global") != "true" && r.rateLimiter != nil {
+				globalHeaders := make(http.Header, 2)
+				globalHeaders.Set("X-RateLimit-Global", "true")
+				globalHeaders.Set(
+					headerRetryAfter,
+					strconv.FormatFloat(sleepDuration.Seconds(), 'f', -1, 64),
+				)
+				r.rateLimiter.Update(req.URL, req.Method, globalHeaders, http.StatusTooManyRequests)
 			}
+
+			if i == r.config.MaxRetries {
+				break
+			}
+
 			// add 10-50ms random jitter to avoid thundering herd on rate limit expiration
 			jitter := time.Duration(rand.Int64N(40)+10) * time.Millisecond
 			sleepDuration += jitter
@@ -474,6 +535,10 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 				return nil, err
 			}
 			continue
+		}
+
+		if i == r.config.MaxRetries {
+			break
 		}
 
 		// server Error (5xx / 524): exponential backoff with jitter
@@ -511,11 +576,88 @@ func (r *requester) DoRequest(ctx context.Context, req Request) (io.ReadCloser, 
 	return nil, fmt.Errorf("%w for %s %s", ErrMaxRetriesExceeded, req.Method, req.URL)
 }
 
+// mergeFileDescriptions propagates non-empty File.Description values into payload_json's
+// attachments array when an attachment entry lacks a description.
+func mergeFileDescriptions(payloadJSON []byte, files []File) ([]byte, error) {
+	hasDesc := false
+	for _, f := range files {
+		if f.Description != "" {
+			hasDesc = true
+			break
+		}
+	}
+	if !hasDesc {
+		return payloadJSON, nil
+	}
+
+	payload := make(map[string]any)
+	if len(payloadJSON) > 0 {
+		if err := json.Unmarshal(payloadJSON, &payload); err != nil {
+			return payloadJSON, nil
+		}
+	}
+
+	var attachments []any
+	if existing, ok := payload["attachments"].([]any); ok {
+		attachments = existing
+	}
+
+	indexByID := make(map[int]int, len(attachments))
+	for idx, raw := range attachments {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch id := entry["id"].(type) {
+		case float64:
+			indexByID[int(id)] = idx
+		case string:
+			if parsed, err := strconv.Atoi(id); err == nil {
+				indexByID[parsed] = idx
+			}
+		}
+	}
+
+	for i, f := range files {
+		if f.Description == "" {
+			continue
+		}
+		if pos, ok := indexByID[i]; ok {
+			entry := attachments[pos].(map[string]any)
+			if desc, _ := entry["description"].(string); desc == "" {
+				entry["description"] = f.Description
+			}
+		} else {
+			attachments = append(attachments, map[string]any{
+				"id":          i,
+				"filename":    f.Name,
+				"description": f.Description,
+			})
+		}
+	}
+
+	payload["attachments"] = attachments
+	return json.Marshal(payload)
+}
+
 // DoMultipartRequest executes a multipart/form-data HTTP request with JSON payload and file attachments.
 func (r *requester) DoMultipartRequest(
 	ctx context.Context,
 	req MultipartRequest,
 ) (io.ReadCloser, error) {
+	defer func() {
+		for _, file := range req.Files {
+			if c, ok := file.Reader.(io.Closer); ok {
+				_ = c.Close()
+			}
+		}
+	}()
+
+	payloadJSON, err := mergeFileDescriptions(req.PayloadJSON, req.Files)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode attachment descriptions: %w", err)
+	}
+
 	buf := bufferPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	defer func() {
@@ -534,7 +676,7 @@ func (r *requester) DoMultipartRequest(
 	}
 
 	// write payload_json if provided
-	if len(req.PayloadJSON) > 0 {
+	if len(payloadJSON) > 0 {
 		h := make(textproto.MIMEHeader)
 		h.Set("Content-Disposition", `form-data; name="payload_json"`)
 		h.Set(headerContentType, contentTypeJSON)
@@ -542,7 +684,7 @@ func (r *requester) DoMultipartRequest(
 		if err != nil {
 			return nil, fmt.Errorf("failed to create payload_json part: %w", err)
 		}
-		if _, err := part.Write(req.PayloadJSON); err != nil {
+		if _, err := part.Write(payloadJSON); err != nil {
 			return nil, fmt.Errorf("failed to write payload_json: %w", err)
 		}
 	}
@@ -580,14 +722,10 @@ func (r *requester) DoMultipartRequest(
 		return nil, fmt.Errorf("failed to close multipart writer: %w", err)
 	}
 
-	// copy out bytes for safe concurrent execution
-	bodyBytes := make([]byte, buf.Len())
-	copy(bodyBytes, buf.Bytes())
-
 	return r.DoRequest(ctx, Request{
 		Method:      req.Method,
 		URL:         req.URL,
-		Body:        bodyBytes,
+		Body:        buf.Bytes(),
 		ContentType: w.FormDataContentType(),
 		Reason:      req.Reason,
 		NoAuth:      req.NoAuth,
@@ -636,6 +774,7 @@ func requestVoid(ctx context.Context, r *requester, req Request) error {
 	if err != nil {
 		return err
 	}
-	body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, drainBodyBytes))
+	_ = body.Close()
 	return nil
 }
