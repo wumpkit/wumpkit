@@ -213,7 +213,7 @@ func (e *ThreadCreateEvent) UnmarshalJSON(buf []byte) error {
 		threadAlias
 		NewlyCreated bool `json:"newly_created,omitempty"`
 	}
-	if err := json.Unmarshal(buf, &raw); err != nil {
+	if err := unmarshalChannelRateLimit(buf, &raw, &raw.RateLimitPerUser); err != nil {
 		return err
 	}
 	tc := ThreadChannel(raw.threadAlias)
@@ -412,6 +412,7 @@ type GuildMemberUpdateEvent struct {
 	User                       User                  `json:"user"`
 	Nick                       string                `json:"nick,omitempty"`
 	Avatar                     string                `json:"avatar,omitempty"`
+	Banner                     string                `json:"banner,omitempty"`
 	JoinedAt                   *time.Time            `json:"joined_at,omitempty"`
 	PremiumSince               *time.Time            `json:"premium_since,omitempty"`
 	Deaf                       bool                  `json:"deaf,omitempty"`
@@ -527,7 +528,11 @@ type GuildSoundboardSoundCreateEvent struct {
 type GuildSoundboardSoundUpdateEvent struct {
 	ShardID  ShardID
 	OldSound SoundboardSound `json:"-"`
-	NewSound SoundboardSound `json:"sound"`
+	NewSound SoundboardSound `json:"-"`
+}
+
+func (e *GuildSoundboardSoundUpdateEvent) UnmarshalJSON(buf []byte) error {
+	return json.Unmarshal(buf, &e.NewSound)
 }
 
 // GuildSoundboardSoundDeleteEvent is dispatched when a soundboard sound is deleted.
@@ -564,7 +569,21 @@ type IntegrationUpdateEvent struct {
 	ShardID        ShardID
 	GuildID        Snowflake   `json:"guild_id"`
 	OldIntegration Integration `json:"-"`
-	NewIntegration Integration `json:"integration"`
+	NewIntegration Integration `json:"-"`
+}
+
+func (e *IntegrationUpdateEvent) UnmarshalJSON(buf []byte) error {
+	var meta struct {
+		GuildID Snowflake `json:"guild_id"`
+	}
+	if err := json.Unmarshal(buf, &meta); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(buf, &e.NewIntegration); err != nil {
+		return err
+	}
+	e.GuildID = meta.GuildID
+	return nil
 }
 
 // IntegrationDeleteEvent is dispatched when an integration is deleted.

@@ -310,3 +310,44 @@ func TestEvents_UpdateParsingShardIDAndCacheSync(t *testing.T) {
 	<-seDone
 	assert.False(t, cache.HasGuildScheduledEvent(ctx, 800))
 }
+
+func TestEvent_ThreadCreateSlowmodeAndFlatUpdateEvents(t *testing.T) {
+	var tc ThreadCreateEvent
+	require.NoError(
+		t,
+		json.Unmarshal(
+			[]byte(
+				`{"id":"555","type":11,"guild_id":"111","name":"slow-thread","rate_limit_per_user":15,"newly_created":true}`,
+			),
+			&tc,
+		),
+	)
+	require.NotNil(t, tc.Thread)
+	assert.Equal(t, 15*time.Second, tc.Thread.RateLimitPerUser)
+	assert.True(t, tc.NewlyCreated)
+
+	var soundEvt GuildSoundboardSoundUpdateEvent
+	require.NoError(
+		t,
+		json.Unmarshal(
+			[]byte(
+				`{"sound_id":"77","name":"horn","volume":0.8,"available":true,"guild_id":"111"}`,
+			),
+			&soundEvt,
+		),
+	)
+	assert.Equal(t, Snowflake(77), soundEvt.NewSound.SoundID)
+	assert.Equal(t, "horn", soundEvt.NewSound.Name)
+
+	var intEvt IntegrationUpdateEvent
+	require.NoError(
+		t,
+		json.Unmarshal(
+			[]byte(`{"id":"88","name":"twitch","type":"twitch","enabled":true,"guild_id":"111"}`),
+			&intEvt,
+		),
+	)
+	assert.Equal(t, Snowflake(111), intEvt.GuildID)
+	assert.Equal(t, Snowflake(88), intEvt.NewIntegration.ID)
+	assert.Equal(t, "twitch", intEvt.NewIntegration.Name)
+}
