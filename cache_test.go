@@ -2,6 +2,7 @@ package wumpkit
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,14 +28,10 @@ func TestCacheManager_CRUD(t *testing.T) {
 
 	// test Channel
 	ch := &TextChannel{
-		GuildChannelFields: GuildChannelFields{
-			ChannelFields: ChannelFields{
-				ID:   channelID,
-				Type: ChannelTypeGuildText,
-			},
-			GuildID: guildID,
-			Name:    "general",
-		},
+		ID:      channelID,
+		Type:    ChannelTypeGuildText,
+		GuildID: guildID,
+		Name:    "general",
 	}
 	cm.AddChannel(ctx, ch)
 	c, ok := cm.GetChannel(ctx, channelID)
@@ -130,9 +127,7 @@ func TestCacheManager_MessageRingBuffer_JDAStyle(t *testing.T) {
 
 	// deleting channel A evicts all its cached messages
 	chA := &TextChannel{
-		GuildChannelFields: GuildChannelFields{
-			ChannelFields: ChannelFields{ID: channelA, Type: ChannelTypeGuildText},
-		},
+		ID: channelA, Type: ChannelTypeGuildText,
 	}
 	cm.AddChannel(ctx, chA)
 	cm.DelChannel(ctx, channelA)
@@ -150,10 +145,8 @@ func TestCacheManager_DelGuildCleansAutoModScheduledAndMessages(t *testing.T) {
 	cm.AddGuildScheduledEvent(ctx, GuildScheduledEvent{ID: 801, GuildID: 900, Name: "ev"})
 	cm.AddGuild(ctx, Guild{ID: 900, Name: "g"})
 	cm.AddChannel(ctx, &TextChannel{
-		GuildChannelFields: GuildChannelFields{
-			ChannelFields: ChannelFields{ID: 701, Type: ChannelTypeGuildText},
-			GuildID:       900,
-		},
+		ID: 701, Type: ChannelTypeGuildText,
+		GuildID: 900,
 	})
 	cm.AddMessage(ctx, Message{ID: 702, ChannelID: 701, Content: "hello"})
 
@@ -189,10 +182,8 @@ func TestCacheManager_UpdateMessageNoDuplicateEvictionAndDelChannelVoiceStates(t
 
 	// DelChannel should also clean up voice states and stage instances in that channel
 	cm.AddChannel(ctx, &VoiceChannel{
-		GuildChannelFields: GuildChannelFields{
-			ChannelFields: ChannelFields{ID: 600, Type: ChannelTypeGuildVoice},
-			GuildID:       999,
-		},
+		ID: 600, Type: ChannelTypeGuildVoice,
+		GuildID: 999,
 	})
 	cm.AddVoiceState(ctx, VoiceState{GuildID: 999, ChannelID: 600, UserID: 42})
 	cm.AddStageInstance(ctx, StageInstance{ID: 601, GuildID: 999, ChannelID: 600, Topic: "talk"})
@@ -212,10 +203,8 @@ func TestCacheManager_DelGuildWithoutGuildsFlagCleansChildren(t *testing.T) {
 	cm.AddRole(ctx, Role{ID: 10, GuildID: 888, Name: "mod"})
 	cm.AddMember(ctx, Member{ID: 20, GuildID: 888, Nickname: "nick"})
 	cm.AddChannel(ctx, &TextChannel{
-		GuildChannelFields: GuildChannelFields{
-			ChannelFields: ChannelFields{ID: 30, Type: ChannelTypeGuildText},
-			GuildID:       888,
-		},
+		ID: 30, Type: ChannelTypeGuildText,
+		GuildID: 888,
 	})
 
 	// returns false because guild itself was not cached, yet children must be removed
@@ -223,4 +212,143 @@ func TestCacheManager_DelGuildWithoutGuildsFlagCleansChildren(t *testing.T) {
 	assert.False(t, cm.HasRole(ctx, 10))
 	assert.False(t, cm.HasMember(ctx, 888, 20))
 	assert.False(t, cm.HasChannel(ctx, 30))
+}
+
+func TestCacheManager_DelRolesCleansGuildIndex(t *testing.T) {
+	ctx := context.Background()
+	cm := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
+
+	const guildID Snowflake = 777
+	cm.AddRole(ctx, Role{ID: 1, GuildID: guildID, Name: "r1"})
+	cm.AddRole(ctx, Role{ID: 2, GuildID: guildID, Name: "r2"})
+	assert.Equal(t, 2, cm.CountGuildRoles(ctx, guildID))
+
+	assert.True(t, cm.DelRoles(ctx, 1, 2))
+	assert.Equal(t, 0, cm.CountGuildRoles(ctx, guildID))
+	roles, ok := cm.GetGuildRoles(ctx, guildID)
+	assert.False(t, ok)
+	assert.Empty(t, roles)
+}
+
+func TestCacheManager_DelGuildChannelsCleansVoiceStates(t *testing.T) {
+	ctx := context.Background()
+	cm := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
+
+	const (
+		guildID   Snowflake = 111
+		channelID Snowflake = 222
+		userID    Snowflake = 333
+	)
+	cm.AddChannel(ctx, &VoiceChannel{
+		ID: channelID, Type: ChannelTypeGuildVoice,
+		GuildID: guildID,
+	})
+	cm.AddVoiceState(ctx, VoiceState{GuildID: guildID, ChannelID: channelID, UserID: userID})
+
+	assert.True(t, cm.HasVoiceState(ctx, guildID, userID))
+	assert.True(t, cm.DelGuildChannels(ctx, guildID))
+	assert.False(t, cm.HasVoiceState(ctx, guildID, userID))
+	assert.Equal(t, 0, cm.CountVoiceStates(ctx))
+	vs, ok := cm.GetGuildVoiceStates(ctx, guildID)
+	assert.False(t, ok)
+	assert.Empty(t, vs)
+}
+
+func TestCacheManager_ZeroGuildIDNotIndexed(t *testing.T) {
+	ctx := context.Background()
+	cm := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
+
+	cm.AddMember(ctx, Member{ID: 1, GuildID: 0})
+	cm.AddRole(ctx, Role{ID: 2, GuildID: 0})
+	cm.AddVoiceState(ctx, VoiceState{GuildID: 0, ChannelID: 3, UserID: 4})
+
+	assert.Equal(t, 0, cm.CountGuildMembers(ctx, 0))
+	assert.Equal(t, 0, cm.CountGuildRoles(ctx, 0))
+	vs, ok := cm.GetGuildVoiceStates(ctx, 0)
+	assert.False(t, ok)
+	assert.Empty(t, vs)
+}
+
+func TestCacheManager_AddVoiceStateMovesChannels(t *testing.T) {
+	ctx := context.Background()
+	cm := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
+
+	const (
+		guildID Snowflake = 10
+		chA     Snowflake = 20
+		chB     Snowflake = 30
+		userID  Snowflake = 40
+	)
+	cm.AddChannel(ctx, &VoiceChannel{
+		ID: chA, Type: ChannelTypeGuildVoice,
+		GuildID: guildID,
+	})
+	cm.AddChannel(ctx, &VoiceChannel{
+		ID: chB, Type: ChannelTypeGuildVoice,
+		GuildID: guildID,
+	})
+	cm.AddMember(ctx, Member{ID: userID, GuildID: guildID})
+
+	cm.AddVoiceState(ctx, VoiceState{GuildID: guildID, ChannelID: chA, UserID: userID})
+	membersA, ok := cm.GetVoiceChannelMembers(ctx, chA)
+	require.True(t, ok)
+	assert.Len(t, membersA, 1)
+
+	cm.AddVoiceState(ctx, VoiceState{GuildID: guildID, ChannelID: chB, UserID: userID})
+	_, ok = cm.GetVoiceChannelMembers(ctx, chA)
+	assert.False(t, ok)
+	membersB, ok := cm.GetVoiceChannelMembers(ctx, chB)
+	require.True(t, ok)
+	assert.Len(t, membersB, 1)
+
+	cm.AddVoiceState(ctx, VoiceState{GuildID: guildID, ChannelID: 0, UserID: userID})
+	assert.False(t, cm.HasVoiceState(ctx, guildID, userID))
+	_, ok = cm.GetVoiceChannelMembers(ctx, chB)
+	assert.False(t, ok)
+}
+
+func TestCacheManager_ConcurrentAccess(t *testing.T) {
+	ctx := context.Background()
+	cm := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
+
+	const guildID Snowflake = 5000
+	ch := &VoiceChannel{
+		ID: 6000, Type: ChannelTypeGuildVoice,
+		GuildID: guildID,
+	}
+	cm.AddChannel(ctx, ch)
+
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(gid int) {
+			defer wg.Done()
+			for i := range 100 {
+				id := Snowflake(gid*1000 + i + 1)
+				if i%10 == 0 {
+					cm.SetCacheFlags(CacheFlagsAll)
+					_ = cm.CacheFlags()
+				}
+				cm.AddMember(ctx, Member{ID: id, GuildID: guildID})
+				_, _ = cm.GetGuildMembers(ctx, guildID)
+				_ = cm.CountGuildMembers(ctx, guildID)
+
+				cm.AddRole(ctx, Role{ID: id, GuildID: guildID})
+				_, _ = cm.GetGuildRoles(ctx, guildID)
+				_ = cm.CountGuildRoles(ctx, guildID)
+
+				cm.AddVoiceState(ctx, VoiceState{GuildID: guildID, ChannelID: 6000, UserID: id})
+				_, _ = cm.GetGuildVoiceStates(ctx, guildID)
+				_, _ = cm.GetVoiceChannelMembers(ctx, 6000)
+
+				cm.AddMessage(ctx, Message{ID: id, ChannelID: 6000})
+
+				cm.DelVoiceState(ctx, guildID, id)
+				cm.DelRoles(ctx, id)
+				cm.DelMember(ctx, guildID, id)
+				cm.DelMessage(ctx, id)
+			}
+		}(g)
+	}
+	wg.Wait()
 }

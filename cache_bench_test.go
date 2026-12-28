@@ -44,18 +44,16 @@ func BenchmarkInMemoryCache_GetMemberParallel(b *testing.B) {
 
 func BenchmarkChannel_PermissionsFor(b *testing.B) {
 	ch := &TextChannel{
-		GuildChannelFields: GuildChannelFields{
-			ChannelFields: ChannelFields{ID: 3001, Type: ChannelTypeGuildText},
-			GuildID:       1000,
-			PermissionOverwrites: []PermissionOverwrite{
-				{ID: 1000, Type: PermissionOverwriteTypeRole, Deny: PermissionSendMessages},
-				{
-					ID:    2001,
-					Type:  PermissionOverwriteTypeRole,
-					Allow: PermissionSendMessages | PermissionEmbedLinks,
-				},
-				{ID: 55, Type: PermissionOverwriteTypeMember, Deny: PermissionEmbedLinks},
+		ID: 3001, Type: ChannelTypeGuildText,
+		GuildID: 1000,
+		PermissionOverwrites: []PermissionOverwrite{
+			{ID: 1000, Type: PermissionOverwriteTypeRole, Deny: PermissionSendMessages},
+			{
+				ID:    2001,
+				Type:  PermissionOverwriteTypeRole,
+				Allow: PermissionSendMessages | PermissionEmbedLinks,
 			},
+			{ID: 55, Type: PermissionOverwriteTypeMember, Deny: PermissionEmbedLinks},
 		},
 	}
 	member := Member{ID: 55, GuildID: 1000, RoleIDs: []Snowflake{2001, 2002}}
