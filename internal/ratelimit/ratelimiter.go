@@ -93,23 +93,31 @@ func (l *Limiter) resolveBucketKey(bPath string) string {
 	return hash
 }
 
-// majorParam extracts the major parameter (second path segment) from a normalized path.
+// majorParam extracts the major parameter from a normalized route key (optionally prefixed with "METHOD ").
+// For interaction followup webhooks (/webhooks/{app_id}/{interaction_id}/...), both app_id and interaction_id
+// are included so followups for different interactions do not collapse into the same bucket.
 func majorParam(bPath string) string {
+	if _, path, ok := strings.Cut(bPath, " "); ok {
+		bPath = path
+	}
 	if len(bPath) == 0 || bPath[0] != '/' {
 		return ""
 	}
 	rest := bPath[1:]
 
-	slashIdx := strings.IndexByte(rest, '/')
-	if slashIdx == -1 {
+	resource, afterResource, ok := strings.Cut(rest, "/")
+	if !ok {
 		return ""
 	}
-	rest = rest[slashIdx+1:]
 
-	if nextSlash := strings.IndexByte(rest, '/'); nextSlash != -1 {
-		return rest[:nextSlash]
+	major, afterMajor, hasMore := strings.Cut(afterResource, "/")
+	if resource == MajorWebhooks && hasMore {
+		sub, _, _ := strings.Cut(afterMajor, "/")
+		if IsSnowflake(sub) {
+			return major + ":" + sub
+		}
 	}
-	return rest
+	return major
 }
 
 // Wait blocks until the caller is permitted to send a request to the given route.
@@ -153,6 +161,17 @@ func (l *Limiter) Wait(ctx context.Context, route, method string) error {
 	bucketKey := l.resolveBucketKey(bPath)
 
 	for {
+		if !isInteraction {
+			if globalUntil := l.store.GetGlobalLock(); !globalUntil.IsZero() {
+				if wait := time.Until(globalUntil); wait > 0 {
+					if err := waitWithContext(ctx, wait); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+		}
+
 		waitDuration := l.store.Reserve(bucketKey)
 		if waitDuration <= 0 {
 			break
@@ -187,26 +206,39 @@ func (l *Limiter) Update(route, method string, headers http.Header, statusCode i
 	info := ParseHeaders(headers, statusCode)
 	bPath := l.bucketPath(route, method)
 
+	// handle global rate limit: pause all non-interaction requests without overwriting per-route bucket state
+	if info.IsGlobal || (statusCode == http.StatusTooManyRequests && info.Scope == "global") {
+		until := time.Now().Add(info.ResetAfter)
+		l.store.SetGlobalLock(until)
+		return
+	}
+
 	if info.BucketHash != "" {
 		l.store.SetBucketHash(bPath, info.BucketHash)
 	}
 
 	bucketKey := l.resolveBucketKey(bPath)
 
-	// handle global rate limit: pause all non-interaction requests
-	if info.IsGlobal || (statusCode == http.StatusTooManyRequests && info.Scope == "global") {
-		until := time.Now().Add(info.ResetAfter)
-		l.store.SetGlobalLock(until)
-	}
-
 	if info.HasHeaders || statusCode == http.StatusTooManyRequests {
-		resetAt := time.Now().Add(info.ResetAfter)
+		now := time.Now()
+		resetAt := now.Add(info.ResetAfter)
 		remaining := info.Remaining
 
 		if statusCode == http.StatusTooManyRequests {
 			// shared 429s with positive remaining keep bucket quota, otherwise clamp to 0
 			if info.Scope != "shared" || remaining < 0 {
 				remaining = 0
+			}
+		}
+
+		// Do not let an out-of-order response clobber an active lockout with a later ResetAt.
+		if existing, ok := l.store.GetBucket(bucketKey); ok {
+			if existing.Remaining == 0 && existing.ResetAt.After(now) &&
+				existing.ResetAt.After(resetAt) {
+				if statusCode != http.StatusTooManyRequests {
+					return
+				}
+				resetAt = existing.ResetAt
 			}
 		}
 

@@ -165,3 +165,90 @@ func TestLimiter_Shared429MissingRemainingClampsZero(t *testing.T) {
 	require.NoError(t, limiter.Wait(context.Background(), route, "POST"))
 	assert.GreaterOrEqual(t, time.Since(start), 60*time.Millisecond)
 }
+
+func TestNormalizeRoute_DistinguishesHTTPMethods(t *testing.T) {
+	getRoute := NormalizeRoute("/channels/123456789012345678/messages", "GET")
+	postRoute := NormalizeRoute("/channels/123456789012345678/messages", "POST")
+	patchRoute := NormalizeRoute("/channels/123456789012345678/messages", "PATCH")
+	delRoute := NormalizeRoute("/channels/123456789012345678/messages", "DELETE")
+
+	assert.NotEqual(t, getRoute, postRoute)
+	assert.NotEqual(t, postRoute, patchRoute)
+	assert.NotEqual(t, patchRoute, delRoute)
+}
+
+func TestMajorParam_SeparatesInteractionFollowups(t *testing.T) {
+	p1 := majorParam("POST /webhooks/100000000000000000/111111111111111111/messages/@original")
+	p2 := majorParam("POST /webhooks/100000000000000000/222222222222222222/messages/@original")
+	pWebhook := majorParam("POST /webhooks/100000000000000000/!/messages/333333333333333333")
+
+	assert.Equal(t, "100000000000000000:111111111111111111", p1)
+	assert.Equal(t, "100000000000000000:222222222222222222", p2)
+	assert.NotEqual(t, p1, p2)
+	assert.Equal(t, "100000000000000000", pWebhook)
+}
+
+func TestLimiter_Global429DoesNotOverwriteRouteBucket(t *testing.T) {
+	limiter := New()
+	route := "/channels/123456789012345678/messages"
+
+	okHeaders := make(http.Header)
+	okHeaders.Set("X-RateLimit-Limit", "5")
+	okHeaders.Set("X-RateLimit-Remaining", "4")
+	okHeaders.Set("X-RateLimit-Reset-After", "2.0")
+	okHeaders.Set("X-RateLimit-Bucket", "routeHash")
+	limiter.Update(route, "POST", okHeaders, http.StatusOK)
+
+	globalHeaders := make(http.Header)
+	globalHeaders.Set("X-RateLimit-Global", "true")
+	globalHeaders.Set("Retry-After", "0.5")
+	limiter.Update(route, "POST", globalHeaders, http.StatusTooManyRequests)
+
+	state, ok := limiter.store.GetBucket("123456789012345678:routeHash")
+	require.True(t, ok)
+	assert.Equal(t, int64(5), state.Limit)
+	assert.Equal(t, int64(4), state.Remaining)
+	assert.True(t, limiter.store.GetGlobalLock().After(time.Now()))
+}
+
+func TestLimiter_OutOfOrder200DoesNotClobberActive429(t *testing.T) {
+	limiter := New()
+	route := "/channels/123456789012345678/messages"
+
+	h429 := make(http.Header)
+	h429.Set("X-RateLimit-Limit", "5")
+	h429.Set("X-RateLimit-Remaining", "0")
+	h429.Set("Retry-After", "2.0")
+	h429.Set("X-RateLimit-Bucket", "b429")
+	limiter.Update(route, "POST", h429, http.StatusTooManyRequests)
+
+	before, ok := limiter.store.GetBucket("123456789012345678:b429")
+	require.True(t, ok)
+	assert.Zero(t, before.Remaining)
+
+	h200 := make(http.Header)
+	h200.Set("X-RateLimit-Limit", "5")
+	h200.Set("X-RateLimit-Remaining", "4")
+	h200.Set("X-RateLimit-Reset-After", "0.2")
+	h200.Set("X-RateLimit-Bucket", "b429")
+	limiter.Update(route, "POST", h200, http.StatusOK)
+
+	after, ok := limiter.store.GetBucket("123456789012345678:b429")
+	require.True(t, ok)
+	assert.Zero(t, after.Remaining, "out-of-order 200 must not clear active 429 lockout")
+	assert.Equal(t, before.ResetAt, after.ResetAt)
+}
+
+func TestParseHeaders_RejectsInvalidDurations(t *testing.T) {
+	for _, bad := range []string{"NaN", "+Inf", "-Inf", "-5"} {
+		h := make(http.Header)
+		h.Set("Retry-After", bad)
+		info := ParseHeaders(h, http.StatusTooManyRequests)
+		assert.Zero(t, info.ResetAfter, "invalid Retry-After %q must yield 0 duration", bad)
+	}
+
+	hHuge := make(http.Header)
+	hHuge.Set("Retry-After", "1e20")
+	info := ParseHeaders(hHuge, http.StatusTooManyRequests)
+	assert.Equal(t, maxResetDuration, info.ResetAfter)
+}
