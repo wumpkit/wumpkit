@@ -41,21 +41,21 @@ type Bucket interface {
 
 // tokenBucket is a synchronized fixed-window counter suitable for Discord's global 50 req/s limit.
 type tokenBucket struct {
-	mu          sync.Mutex
-	capacity    uint64
-	rateNano    int64
-	remaining   int64
-	resetAtNano int64
+	mu        sync.Mutex
+	capacity  uint64
+	rate      time.Duration
+	remaining int64
+	resetAt   time.Time
 }
 
 // NewTokenBucket creates a new token bucket with the given capacity and replenishment rate.
 // The bucket starts fully replenished.
 func NewTokenBucket(capacity uint, rate time.Duration) Bucket {
 	return &tokenBucket{
-		capacity:    uint64(capacity),
-		rateNano:    rate.Nanoseconds(),
-		remaining:   int64(capacity),
-		resetAtNano: time.Now().Add(rate).UnixNano(),
+		capacity:  uint64(capacity),
+		rate:      rate,
+		remaining: int64(capacity),
+		resetAt:   time.Now().Add(rate),
 	}
 }
 
@@ -68,7 +68,7 @@ func (b *tokenBucket) Capacity() uint {
 func (b *tokenBucket) Remaining() uint {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.replenishLocked(time.Now().UnixNano())
+	b.replenishLocked(time.Now())
 	if b.remaining < 0 {
 		return 0
 	}
@@ -79,13 +79,13 @@ func (b *tokenBucket) Remaining() uint {
 func (b *tokenBucket) Reset() time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.replenishLocked(time.Now().UnixNano())
-	return time.Unix(0, b.resetAtNano)
+	b.replenishLocked(time.Now())
+	return b.resetAt
 }
 
-func (b *tokenBucket) replenishLocked(now int64) {
-	if now >= b.resetAtNano {
-		b.resetAtNano = now + b.rateNano
+func (b *tokenBucket) replenishLocked(now time.Time) {
+	if !now.Before(b.resetAt) {
+		b.resetAt = now.Add(b.rate)
 		b.remaining = int64(b.capacity)
 	}
 }
@@ -95,7 +95,7 @@ func (b *tokenBucket) replenishLocked(now int64) {
 func (b *tokenBucket) Add(amount uint) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.replenishLocked(time.Now().UnixNano())
+	b.replenishLocked(time.Now())
 
 	req := int64(amount)
 	if b.remaining < req {

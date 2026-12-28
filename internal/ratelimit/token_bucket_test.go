@@ -15,9 +15,7 @@ func TestTokenBucket_ConcurrentWindowBound(t *testing.T) {
 	var wg sync.WaitGroup
 
 	for range 12 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 20 {
 				_ = b.Remaining()
 				_ = b.Reset()
@@ -25,7 +23,7 @@ func TestTokenBucket_ConcurrentWindowBound(t *testing.T) {
 					consumed.Add(1)
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
