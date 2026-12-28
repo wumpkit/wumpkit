@@ -171,9 +171,27 @@ func (c *Client) UpdateComponentMessage(
 		opt = opts[0]
 	}
 
+	var flags *MessageFlags
+	if opt.Flags != 0 {
+		f := opt.Flags
+		if opt.Ephemeral {
+			f |= MessageFlagEphemeral
+		}
+		flags = &f
+	} else if opt.Ephemeral {
+		f := MessageFlagEphemeral
+		flags = &f
+	}
+
 	var cnt *string
 	if opt.Content != "" {
 		cnt = &opt.Content
+	}
+
+	var tts *bool
+	if opt.TTS {
+		t := true
+		tts = &t
 	}
 
 	_, err := c.CreateInteractionResponse(
@@ -185,9 +203,11 @@ func (c *Client) UpdateComponentMessage(
 				Type: InteractionCallbackTypeUpdateMessage,
 				Data: InteractionCallbackDataMessage{
 					Content:         cnt,
+					TTS:             tts,
 					Embeds:          opt.Embeds,
 					Components:      opt.Components,
 					AllowedMentions: opt.AllowedMentions,
+					Flags:           flags,
 				},
 			},
 			Files: opt.Files,

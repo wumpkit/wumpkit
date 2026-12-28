@@ -295,7 +295,8 @@ func findChatInputInteractionCommandOption(
 // User returns the resolved User for the option with the given name.
 func (d *ChatInputCommandInteractionData) User(optionName string) (User, bool) {
 	opt := d.Option(optionName)
-	if opt == nil {
+	if opt == nil || (opt.Type != ApplicationCommandOptionTypeUser &&
+		opt.Type != ApplicationCommandOptionTypeMentionable) {
 		return User{}, false
 	}
 	id := opt.Snowflake()
@@ -306,7 +307,8 @@ func (d *ChatInputCommandInteractionData) User(optionName string) (User, bool) {
 // Member returns the resolved PartialMember for the option with the given name.
 func (d *ChatInputCommandInteractionData) Member(optionName string) (PartialMember, bool) {
 	opt := d.Option(optionName)
-	if opt == nil {
+	if opt == nil || (opt.Type != ApplicationCommandOptionTypeUser &&
+		opt.Type != ApplicationCommandOptionTypeMentionable) {
 		return PartialMember{}, false
 	}
 	id := opt.Snowflake()
@@ -317,7 +319,8 @@ func (d *ChatInputCommandInteractionData) Member(optionName string) (PartialMemb
 // Role returns the resolved Role for the option with the given name.
 func (d *ChatInputCommandInteractionData) Role(optionName string) (Role, bool) {
 	opt := d.Option(optionName)
-	if opt == nil {
+	if opt == nil || (opt.Type != ApplicationCommandOptionTypeRole &&
+		opt.Type != ApplicationCommandOptionTypeMentionable) {
 		return Role{}, false
 	}
 	id := opt.Snowflake()
@@ -328,7 +331,7 @@ func (d *ChatInputCommandInteractionData) Role(optionName string) (Role, bool) {
 // Channel returns the resolved Channel for the option with the given name.
 func (d *ChatInputCommandInteractionData) Channel(optionName string) (PartialChannel, bool) {
 	opt := d.Option(optionName)
-	if opt == nil {
+	if opt == nil || opt.Type != ApplicationCommandOptionTypeChannel {
 		return PartialChannel{}, false
 	}
 	id := opt.Snowflake()
@@ -339,7 +342,7 @@ func (d *ChatInputCommandInteractionData) Channel(optionName string) (PartialCha
 // Attachment returns the resolved Attachment for the option with the given name.
 func (d *ChatInputCommandInteractionData) Attachment(optionName string) (Attachment, bool) {
 	opt := d.Option(optionName)
-	if opt == nil {
+	if opt == nil || opt.Type != ApplicationCommandOptionTypeAttachment {
 		return Attachment{}, false
 	}
 	id := opt.Snowflake()

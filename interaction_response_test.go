@@ -46,14 +46,10 @@ func TestInteractionResponse_Helpers(t *testing.T) {
 	)
 
 	interaction := &ChatInputCommandInteraction{
-		ApplicationCommandInteractionFields: ApplicationCommandInteractionFields{
-			InteractionFields: InteractionFields{
-				ID:            999,
-				ApplicationID: 111,
-				Token:         "test-token",
-				Type:          InteractionTypeApplicationCommand,
-			},
-		},
+		ID:            999,
+		ApplicationID: 111,
+		Token:         "test-token",
+		Type:          InteractionTypeApplicationCommand,
 	}
 
 	ctx := context.Background()
@@ -79,28 +75,63 @@ func TestInteractionResponse_Helpers(t *testing.T) {
 	err = client.DeferComponentUpdate(ctx, interaction)
 	require.NoError(t, err)
 	assert.Equal(t, float64(6), receivedBody["type"])
+
+	// 4. updateComponentMessage forwards Flags, Ephemeral, and TTS
+	receivedBody = nil
+	err = client.UpdateComponentMessage(ctx, interaction, RespondMessageOptions{
+		Content:   "Updated",
+		Flags:     MessageFlagSuppressEmbeds,
+		Ephemeral: true,
+		TTS:       true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, float64(InteractionCallbackTypeUpdateMessage), receivedBody["type"])
+	updateData, ok := receivedBody["data"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "Updated", updateData["content"])
+	assert.Equal(t, true, updateData["tts"])
+	assert.Equal(t, float64(MessageFlagSuppressEmbeds|MessageFlagEphemeral), updateData["flags"])
+}
+
+func TestChatInputCommandInteractionData_TypeMismatchGuards(t *testing.T) {
+	data := ChatInputCommandInteractionData{
+		Options: []ChatInputInteractionCommandOption{
+			{
+				Name:  "text",
+				Type:  ApplicationCommandOptionTypeString,
+				Value: []byte(`"not-a-snowflake"`),
+			},
+		},
+	}
+
+	assert.NotPanics(t, func() {
+		_, ok := data.User("text")
+		assert.False(t, ok)
+		_, ok = data.Member("text")
+		assert.False(t, ok)
+		_, ok = data.Role("text")
+		assert.False(t, ok)
+		_, ok = data.Channel("text")
+		assert.False(t, ok)
+		_, ok = data.Attachment("text")
+		assert.False(t, ok)
+	})
 }
 
 func TestInteraction_Author(t *testing.T) {
 	// 1. guild interaction (Member populated)
 	guildInteraction := &ChatInputCommandInteraction{
-		ApplicationCommandInteractionFields: ApplicationCommandInteractionFields{
-			Member: &InteractionMember{
-				FullMember: FullMember{
-					Member: Member{
-						ID:       123456789,
-						GuildID:  987654321,
-						Nickname: "GuildNickname",
-					},
-					User: User{
-						ID:            123456789,
-						Username:      "GuildUser",
-						Discriminator: "0001",
-						GlobalName:    "GlobalName",
-						Avatar:        "avatarhash",
-						Bot:           true,
-					},
-				},
+		Member: &InteractionMember{
+			ID:       123456789,
+			GuildID:  987654321,
+			Nickname: "GuildNickname",
+			User: User{
+				ID:            123456789,
+				Username:      "GuildUser",
+				Discriminator: "0001",
+				GlobalName:    "GlobalName",
+				Avatar:        "avatarhash",
+				Bot:           true,
 			},
 		},
 	}
@@ -117,14 +148,12 @@ func TestInteraction_Author(t *testing.T) {
 
 	// 2. DM interaction (User populated)
 	dmInteraction := &ChatInputCommandInteraction{
-		ApplicationCommandInteractionFields: ApplicationCommandInteractionFields{
-			User: &User{
-				ID:            555666777,
-				Username:      "DMUser",
-				Discriminator: "0002",
-				GlobalName:    "DMGlobal",
-				Bot:           false,
-			},
+		User: &User{
+			ID:            555666777,
+			Username:      "DMUser",
+			Discriminator: "0002",
+			GlobalName:    "DMGlobal",
+			Bot:           false,
 		},
 	}
 
