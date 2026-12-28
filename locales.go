@@ -43,9 +43,10 @@ const (
 	LocaleCzech            Locale = "cs"     // Čeština
 	LocaleGreek            Locale = "el"     // Ελληνικά
 	LocaleBulgarian        Locale = "bg"     // български
-	LocaleRussian          Locale = "ru"     // Pусский
+	LocaleRussian          Locale = "ru"     // Русский
 	LocaleUkrainian        Locale = "uk"     // Українська
 	LocaleHindi            Locale = "hi"     // हिन्दी
+	LocaleThai             Locale = "th"     // ไทย
 	LocaleChineseChina     Locale = "zh-CN"  // 中文
 	LocaleJapanese         Locale = "ja"     // 日本語
 	LocaleChineseTaiwan    Locale = "zh-TW"  // 繁體中文
