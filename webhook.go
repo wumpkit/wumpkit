@@ -14,6 +14,8 @@
 package wumpkit
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -78,6 +80,46 @@ type Webhook struct {
 
 	// URL is the url used for executing the webhook (returned by the webhooks OAuth2 flow).
 	URL string `json:"url,omitempty"`
+}
+
+var _ json.Unmarshaler = (*Webhook)(nil)
+
+// UnmarshalJSON implements json.Unmarshaler for Webhook, decoding SourceChannel
+// via UnmarshalChannel (or *UnknownChannel when "type" is omitted).
+func (w *Webhook) UnmarshalJSON(buf []byte) error {
+	type NoMethod Webhook
+	var temp struct {
+		NoMethod
+		SourceChannel json.RawMessage `json:"source_channel"`
+	}
+	if err := json.Unmarshal(buf, &temp); err != nil {
+		return err
+	}
+
+	*w = Webhook(temp.NoMethod)
+	w.SourceChannel = nil
+	if len(temp.SourceChannel) > 0 && !bytes.Equal(temp.SourceChannel, []byte("null")) {
+		var meta struct {
+			Type *ChannelType `json:"type"`
+		}
+		if err := json.Unmarshal(temp.SourceChannel, &meta); err != nil {
+			return err
+		}
+		if meta.Type != nil {
+			ch, err := UnmarshalChannel(temp.SourceChannel)
+			if err != nil {
+				return err
+			}
+			w.SourceChannel = ch
+		} else {
+			var unk UnknownChannel
+			if err := json.Unmarshal(temp.SourceChannel, &unk); err != nil {
+				return err
+			}
+			w.SourceChannel = &unk
+		}
+	}
+	return nil
 }
 
 // CreatedAt returns the creation timestamp of the webhook.
