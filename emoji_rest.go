@@ -30,7 +30,7 @@ type CreateGuildEmojiOptions struct {
 	Image Base64Image `json:"image"`
 
 	// Roles are the roles allowed to use this emoji.
-	Roles []Snowflake `json:"roles,omitempty"`
+	Roles []Snowflake `json:"roles,omitzero"`
 
 	// Reason is the reason shown in the audit log for this action.
 	Reason string `json:"-"`
@@ -44,7 +44,7 @@ type ModifyGuildEmojiOptions struct {
 	Name string `json:"name,omitempty"`
 
 	// Roles are the roles allowed to use this emoji.
-	Roles []Snowflake `json:"roles,omitempty"`
+	Roles []Snowflake `json:"roles,omitzero"`
 
 	// Reason is the reason shown in the audit log for this action.
 	Reason string `json:"-"`

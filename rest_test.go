@@ -643,3 +643,29 @@ func TestModels_EmojiUserMemberApplicationFlags(t *testing.T) {
 	pm.RoleIDs[0] = 99
 	assert.Equal(t, Snowflake(10), m.RoleIDs[0])
 }
+
+func TestThreeStateSlices_OmitZero(t *testing.T) {
+	// nil omits the field (leave unchanged).
+	data, err := json.Marshal(ModifyMemberOptions{})
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), `"roles"`)
+
+	// Empty non-nil slice encodes [] (clear all roles).
+	data, err = json.Marshal(ModifyMemberOptions{Roles: []Snowflake{}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"roles":[]}`, string(data))
+
+	// Populated slice replaces roles.
+	data, err = json.Marshal(ModifyMemberOptions{Roles: []Snowflake{42}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"roles":["42"]}`, string(data))
+
+	// AllowedMentions.Parse: nil omits, empty slice encodes [] (disable all mentions).
+	data, err = json.Marshal(AllowedMentions{})
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), `"parse"`)
+
+	data, err = json.Marshal(AllowedMentions{Parse: []AllowedMentionType{}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"parse":[]}`, string(data))
+}

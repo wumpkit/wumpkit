@@ -39,10 +39,10 @@ type CreateAutoModerationRuleOptions struct {
 	Enabled bool `json:"enabled,omitempty"`
 
 	// the role ids that should not be affected by the rule (Maximum of 20)
-	ExemptRoles []Snowflake `json:"exempt_roles,omitempty"`
+	ExemptRoles []Snowflake `json:"exempt_roles,omitzero"`
 
 	// the channel ids that should not be affected by the rule (Maximum of 50)
-	ExemptChannels []Snowflake `json:"exempt_channels,omitempty"`
+	ExemptChannels []Snowflake `json:"exempt_channels,omitzero"`
 
 	// reason specifies the audit log reason for this action
 	Reason string `json:"-"`
@@ -66,10 +66,10 @@ type ModifyAutoModerationRuleOptions struct {
 	Enabled *bool `json:"enabled,omitempty"`
 
 	// the role ids that should not be affected by the rule (Maximum of 20)
-	ExemptRoles []Snowflake `json:"exempt_roles,omitempty"`
+	ExemptRoles []Snowflake `json:"exempt_roles,omitzero"`
 
 	// the channel ids that should not be affected by the rule (Maximum of 50)
-	ExemptChannels []Snowflake `json:"exempt_channels,omitempty"`
+	ExemptChannels []Snowflake `json:"exempt_channels,omitzero"`
 
 	// reason specifies the audit log reason for this action
 	Reason string `json:"-"`

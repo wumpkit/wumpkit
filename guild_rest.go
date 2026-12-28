@@ -144,7 +144,7 @@ type ModifyGuildOptions struct {
 	RulesChannelID              *Snowflake                  `json:"rules_channel_id,omitempty"`
 	PublicUpdatesChannelID      *Snowflake                  `json:"public_updates_channel_id,omitempty"`
 	PreferredLocale             Locale                      `json:"preferred_locale,omitempty"`
-	Features                    []GuildFeature              `json:"features,omitempty"`
+	Features                    []GuildFeature              `json:"features,omitzero"`
 	Description                 string                      `json:"description,omitempty"`
 	PremiumProgressBarEnabled   *bool                       `json:"premium_progress_bar_enabled,omitempty"`
 	SafetyAlertsChannelID       *Snowflake                  `json:"safety_alerts_channel_id,omitempty"`
@@ -666,7 +666,7 @@ type AddMemberOptions struct {
 	// Roles is a list of role IDs to assign to the member initially.
 	//
 	// Requires the PermissionManageRoles permission.
-	Roles []Snowflake `json:"roles,omitempty"`
+	Roles []Snowflake `json:"roles,omitzero"`
 
 	// Mute sets whether the user is muted in voice channels.
 	//
@@ -750,7 +750,7 @@ type ModifyMemberOptions struct {
 	// This replaces all existing roles with the provided list.
 	//
 	// Requires the PermissionManageRoles permission.
-	Roles []Snowflake `json:"roles,omitempty"`
+	Roles []Snowflake `json:"roles,omitzero"`
 
 	// Mute sets whether the member is muted in voice channels.
 	// The member must be in a voice channel for this to work.
@@ -1930,7 +1930,7 @@ type ModifyGuildWelcomeScreenOptions struct {
 	Enabled *bool `json:"enabled,omitempty"`
 
 	// WelcomeChannels are the channels linked in the welcome screen and their display options.
-	WelcomeChannels []GuildWelcomeChannel `json:"welcome_channels,omitempty"`
+	WelcomeChannels []GuildWelcomeChannel `json:"welcome_channels,omitzero"`
 
 	// Description is the the server description to show in the welcome screen.
 	Description *string `json:"description,omitempty"`
@@ -2009,10 +2009,10 @@ func (r *requester) FetchGuildOnboarding(
 // Reference: https://discord.com/developers/docs/resources/guild#modify-guild-onboarding
 type ModifyGuildOnboardingOptions struct {
 	// Prompts are the prompts shown during onboarding and in customize community.
-	Prompts []OnboardingPrompt `json:"prompts,omitempty"`
+	Prompts []OnboardingPrompt `json:"prompts,omitzero"`
 
 	// DefaultChannelIDs are the channel IDs that members get opted into automatically.
-	DefaultChannelIDs []Snowflake `json:"default_channel_ids,omitempty"`
+	DefaultChannelIDs []Snowflake `json:"default_channel_ids,omitzero"`
 
 	// Enabled is whether onboarding is enabled in the guild.
 	Enabled *bool `json:"enabled,omitempty"`

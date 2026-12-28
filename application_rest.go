@@ -51,7 +51,7 @@ type EditCurrentApplicationOptions struct {
 	InteractionsEndpointURL *string `json:"interactions_endpoint_url,omitempty"`
 
 	// Tags is list of tags describing the content and functionality of the app (max 5 tags, max 20 chars each).
-	Tags []string `json:"tags,omitempty"`
+	Tags []string `json:"tags,omitzero"`
 
 	// EventWebhooksURL is the event webhooks URL for the app to receive webhook events.
 	EventWebhooksURL *string `json:"event_webhooks_url,omitempty"`
@@ -60,7 +60,7 @@ type EditCurrentApplicationOptions struct {
 	EventWebhooksStatus *ApplicationEventWebhookStatus `json:"event_webhooks_status,omitempty"`
 
 	// EventWebhooksTypes is the list of Webhook event types to subscribe to.
-	EventWebhooksTypes []WebhookEventTypes `json:"event_webhooks_types,omitempty"`
+	EventWebhooksTypes []WebhookEventTypes `json:"event_webhooks_types,omitzero"`
 }
 
 // FetchCurrentApplication returns the application object associated with the requesting bot user.

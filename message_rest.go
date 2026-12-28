@@ -44,13 +44,13 @@ const (
 // Reference: https://discord.com/developers/docs/resources/message#allowed-mentions-object
 type AllowedMentions struct {
 	// Parse is an array of allowed mention types to parse from the content.
-	Parse []AllowedMentionType `json:"parse,omitempty"`
+	Parse []AllowedMentionType `json:"parse,omitzero"`
 
 	// Roles is an array of role_ids to mention (max 100).
-	Roles []Snowflake `json:"roles,omitempty"`
+	Roles []Snowflake `json:"roles,omitzero"`
 
 	// Users is an array of user_ids to mention (max 100).
-	Users []Snowflake `json:"users,omitempty"`
+	Users []Snowflake `json:"users,omitzero"`
 
 	// RepliedUser specifies whether to mention the author of the message being replied to (default false).
 	RepliedUser bool `json:"replied_user,omitempty"`

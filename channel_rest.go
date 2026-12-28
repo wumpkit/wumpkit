@@ -73,7 +73,7 @@ type ModifyGuildChannelOptions struct {
 	UserLimit *int `json:"user_limit,omitempty"`
 
 	// PermissionOverwrites defines custom permissions for specific roles or users.
-	PermissionOverwrites []PermissionOverwrite `json:"permission_overwrites,omitempty"`
+	PermissionOverwrites []PermissionOverwrite `json:"permission_overwrites,omitzero"`
 
 	// ParentID is the ID of the category to nest the channel under.
 	ParentID *Snowflake `json:"parent_id,omitempty"`
@@ -91,7 +91,7 @@ type ModifyGuildChannelOptions struct {
 	Flags *ChannelFlags `json:"flags,omitempty"`
 
 	// AvailableTags sets the available tags for a forum/media channel.
-	AvailableTags []ForumTag `json:"available_tags,omitempty"`
+	AvailableTags []ForumTag `json:"available_tags,omitzero"`
 
 	// DefaultReactionEmoji sets the default reaction emoji for a forum/media channel.
 	DefaultReactionEmoji *DefaultReactionEmoji `json:"default_reaction_emoji,omitempty"`
@@ -133,7 +133,7 @@ type ModifyGuildThreadOptions struct {
 	Flags *ChannelFlags `json:"flags,omitempty"`
 
 	// AppliedTags sets the tags applied to a thread.
-	AppliedTags []Snowflake `json:"applied_tags,omitempty"`
+	AppliedTags []Snowflake `json:"applied_tags,omitzero"`
 
 	// Reason specifies the audit log reason for this action.
 	Reason string `json:"-"`
