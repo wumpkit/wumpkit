@@ -121,6 +121,9 @@ func EmojiURL(emojiID Snowflake, format ImageFormat, size ImageSize) string {
  ***********************/
 
 func GuildIconURL(guildID Snowflake, iconHash string, format ImageFormat, size ImageSize) string {
+	if iconHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{
 		ImageFormatPNG,
@@ -138,6 +141,9 @@ func GuildSplashURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if splashHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "splashes/" + guildID.String() + "/" + splashHash
@@ -150,6 +156,9 @@ func GuildDiscoverySplashURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if discoverySplashHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "discovery-splashes/" + guildID.String() + "/" + discoverySplashHash
@@ -162,6 +171,9 @@ func GuildBannerURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if bannerHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatGIF, ImageFormatWebP}
 	path := "banners/" + guildID.String() + "/" + bannerHash
@@ -174,6 +186,9 @@ func GuildTagBadgeURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if badgeHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "guild-tag-badges/" + guildID.String() + "/" + badgeHash
@@ -186,6 +201,9 @@ func GuildScheduledEventCoverURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if coverHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "guild-events/" + eventID.String() + "/" + coverHash
@@ -197,6 +215,9 @@ func GuildScheduledEventCoverURL(
  ***********************/
 
 func DefaultUserAvatarURL(index int) string {
+	if index < 0 {
+		index = 0
+	}
 	config := ImageConfig{Format: "", Size: 0}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG}
 	path := "embed/avatars/" + strconv.Itoa(index)
@@ -204,6 +225,9 @@ func DefaultUserAvatarURL(index int) string {
 }
 
 func UserAvatarURL(userID Snowflake, avatarHash string, format ImageFormat, size ImageSize) string {
+	if avatarHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{
 		ImageFormatPNG,
@@ -216,6 +240,9 @@ func UserAvatarURL(userID Snowflake, avatarHash string, format ImageFormat, size
 }
 
 func UserBannerURL(userID Snowflake, bannerHash string, format ImageFormat, size ImageSize) string {
+	if bannerHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{
 		ImageFormatPNG,
@@ -237,6 +264,9 @@ func ApplicationIconURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if iconHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "app-icons/" + appID.String() + "/" + iconHash
@@ -249,6 +279,9 @@ func ApplicationCoverURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if coverHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "app-icons/" + appID.String() + "/" + coverHash
@@ -268,6 +301,9 @@ func AchievementIconURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if iconHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "app-assets/" + appID.String() + "/achievements/" + achID.String() + "/icons/" + iconHash
@@ -317,6 +353,9 @@ func GuildMemberAvatarURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if avatarHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{
 		ImageFormatPNG,
@@ -334,6 +373,9 @@ func GuildMemberBannerURL(
 	format ImageFormat,
 	size ImageSize,
 ) string {
+	if bannerHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{
 		ImageFormatPNG,
@@ -350,6 +392,9 @@ func GuildMemberBannerURL(
  ***********************/
 
 func RoleIconURL(roleID Snowflake, iconHash string, format ImageFormat, size ImageSize) string {
+	if iconHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "role-icons/" + roleID.String() + "/" + iconHash
@@ -361,6 +406,9 @@ func RoleIconURL(roleID Snowflake, iconHash string, format ImageFormat, size Ima
  ***********************/
 
 func AvatarDecorationURL(asset string, size ImageSize) string {
+	if asset == "" {
+		return ""
+	}
 	config := ImageConfig{Format: "", Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG}
 	path := "avatar-decoration-presets/" + asset
@@ -372,6 +420,9 @@ func AvatarDecorationURL(asset string, size ImageSize) string {
  ***********************/
 
 func TeamIconURL(teamID Snowflake, iconHash string, format ImageFormat, size ImageSize) string {
+	if iconHash == "" {
+		return ""
+	}
 	config := ImageConfig{Format: format, Size: size}
 	allowedFormats := [5]ImageFormat{ImageFormatPNG, ImageFormatWebP, ImageFormatJPEG}
 	path := "team-icons/" + teamID.String() + "/" + iconHash

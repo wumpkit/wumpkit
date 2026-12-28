@@ -47,4 +47,11 @@ func TestImage_URLHelpersAndAssetHashes(t *testing.T) {
 		app.CoverImageURLWith(ImageFormatWebP, ImageSize256),
 		"/app-icons/30/acover.webp",
 	)
+
+	assert.Empty(t, GuildIconURL(1, "", ImageFormatDefault, 0))
+	assert.Empty(t, UserAvatarURL(1, "", ImageFormatDefault, 0))
+	assert.Empty(t, RoleIconURL(1, "", ImageFormatDefault, 0))
+	assert.Empty(t, TeamIconURL(1, "", ImageFormatDefault, 0))
+	assert.Empty(t, AvatarDecorationURL("", 0))
+	assert.Contains(t, DefaultUserAvatarURL(-1), "/embed/avatars/0.png")
 }
