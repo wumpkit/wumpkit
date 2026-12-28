@@ -304,13 +304,9 @@ func TestClient_ApplicationCommandREST(t *testing.T) {
 	assert.Equal(t, "ping", cmds[0].GetName())
 
 	cmdToCreate := &ChatInputCommand{
-		ApplicationCommandBase: ApplicationCommandBase{
-			Name: "ping",
-			Type: ApplicationCommandTypeChatInput,
-		},
-		DescriptionConstraints: DescriptionConstraints{
-			Description: "ping pong command",
-		},
+		Name:        "ping",
+		Type:        ApplicationCommandTypeChatInput,
+		Description: "ping pong command",
 	}
 	newCmd, err := c.CreateGlobalApplicationCommand(ctx, appID, cmdToCreate)
 	require.NoError(t, err)
@@ -446,4 +442,204 @@ func TestClient_ChannelPinsAndMessageActor(t *testing.T) {
 	require.NotNil(t, msg.Actor)
 	assert.Equal(t, Snowflake(77), msg.Actor.ID)
 	assert.Equal(t, "inviter_user", msg.Actor.Username)
+}
+
+func TestAuditLog_GuildWidget_Webhook_OnboardingUnmarshal(t *testing.T) {
+	// AuditLog with polymorphic application_commands and threads.
+	var al AuditLog
+	rawAL := `{
+		"application_commands": [{"type":1,"id":"10","name":"ping","description":"pong"}],
+		"threads": [{"id":"20","type":11,"guild_id":"1","name":"thread-1","rate_limit_per_user":3}],
+		"audit_log_entries": [],
+		"auto_moderation_rules": [],
+		"guild_scheduled_events": [],
+		"integrations": [],
+		"users": [],
+		"webhooks": []
+	}`
+	require.NoError(t, json.Unmarshal([]byte(rawAL), &al))
+	require.Len(t, al.ApplicationCommands, 1)
+	assert.IsType(t, &ChatInputCommand{}, al.ApplicationCommands[0])
+	require.Len(t, al.Threads, 1)
+	assert.IsType(t, &ThreadChannel{}, al.Threads[0])
+
+	// Reusing AuditLog clears stale slices when fields are omitted/null.
+	require.NoError(t, json.Unmarshal([]byte(`{"application_commands":null}`), &al))
+	assert.Nil(t, al.ApplicationCommands)
+	assert.Nil(t, al.Threads)
+
+	// GuildWidget channels omit "type" -> decode as *UnknownChannel preserving ID & Raw.
+	var widget GuildWidget
+	rawWidget := `{"id":"1","name":"Guild","channels":[{"id":"42","name":"General","position":0}],"members":[],"presence_count":1}`
+	require.NoError(t, json.Unmarshal([]byte(rawWidget), &widget))
+	require.Len(t, widget.Channels, 1)
+	unkCh, ok := widget.Channels[0].(*UnknownChannel)
+	require.True(t, ok)
+	assert.Equal(t, Snowflake(42), unkCh.ID)
+	assert.JSONEq(t, `{"id":"42","name":"General","position":0}`, string(unkCh.Raw))
+
+	// GatewayGuild skips non-GuildChannel entries instead of aborting.
+	var gg GatewayGuild
+	rawGG := `{"id":"1","name":"Guild","channels":[{"id":"10","type":0,"name":"ok"},{"id":"11","type":999}]}`
+	require.NoError(t, json.Unmarshal([]byte(rawGG), &gg))
+	require.Len(t, gg.Channels, 1)
+	assert.Equal(t, Snowflake(10), gg.Channels[0].GetID())
+
+	// OnboardingPromptOption supports nested emoji object.
+	var opt OnboardingPromptOption
+	rawOpt := `{"id":"5","channel_ids":[],"role_ids":[],"title":"Pick","emoji":{"id":"99","name":"fire","animated":true}}`
+	require.NoError(t, json.Unmarshal([]byte(rawOpt), &opt))
+	assert.Equal(t, Snowflake(99), opt.EmojiID)
+	assert.Equal(t, "fire", opt.EmojiName)
+	assert.True(t, opt.EmojiAnimated)
+
+	// Webhook unmarshals partial source_channel without "type".
+	var wh Webhook
+	rawWH := `{"id":"7","type":2,"source_channel":{"id":"88","name":"announcements"}}`
+	require.NoError(t, json.Unmarshal([]byte(rawWH), &wh))
+	srcUnk, ok := wh.SourceChannel.(*UnknownChannel)
+	require.True(t, ok)
+	assert.Equal(t, Snowflake(88), srcUnk.ID)
+}
+
+func TestREST_Batch4Regressions(t *testing.T) {
+	var gotStickerBody string
+	var gotBulkBody string
+	var gotInteractionAuth string
+	var gotCallbackFiles bool
+
+	c, ts := newTestClientWithServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/webhooks/123/tok":
+			// ExecuteWebhook with Files + Wait: false returns 204 No Content.
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPut && r.URL.Path == "/guilds/1/members/2":
+			// AddGuildMember when already in guild returns 204 No Content.
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/guilds/1/bans/99":
+			// FetchGuildBan returns 404 when user is not banned.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":10026,"message":"Unknown Ban"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/guilds/1/stickers":
+			bodyBytes, _ := io.ReadAll(r.Body)
+			gotStickerBody = string(bodyBytes)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"55","name":"smile","tags":"smile","format_type":1}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/applications/1/commands":
+			bodyBytes, _ := io.ReadAll(r.Body)
+			gotBulkBody = string(bodyBytes)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/interactions/7/itok/callback":
+			gotInteractionAuth = r.Header.Get("Authorization")
+			bodyBytes, _ := io.ReadAll(r.Body)
+			gotCallbackFiles = strings.Contains(string(bodyBytes), `filename="note.txt"`)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"interaction": {"id":"7","type":2,"response_message_id":"88"},
+				"resource": {"type":4,"message":{"id":"88","channel_id":"9","content":"ok"}}
+			}`))
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+		}
+	})
+	defer ts.Close()
+	defer c.Shutdown()
+
+	ctx := context.Background()
+
+	// ExecuteWebhook with files + Wait: false must succeed on 204.
+	_, err := c.ExecuteWebhook(ctx, 123, "tok", ExecuteWebhookOptions{
+		Content: "file test",
+		Wait:    false,
+		Files:   []File{{Name: "a.txt", Reader: strings.NewReader("hi")}},
+	})
+	require.NoError(t, err)
+
+	// AddGuildMember returns zero FullMember, nil on 204.
+	member, err := c.AddGuildMember(ctx, 1, 2, AddMemberOptions{AccessToken: "oauth"})
+	require.NoError(t, err)
+	assert.Equal(t, FullMember{}, member)
+
+	// FetchGuildBan returns (nil, nil) on 404.
+	ban, err := c.FetchGuildBan(ctx, 1, 99)
+	require.NoError(t, err)
+	assert.Nil(t, ban)
+
+	// CreateGuildSticker always includes description field even when empty.
+	sticker, err := c.CreateGuildSticker(ctx, 1, CreateGuildStickerOptions{
+		Name:        "smile",
+		Description: "",
+		Tags:        "smile",
+		File:        File{Name: "s.png", Reader: strings.NewReader("png")},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, Snowflake(1), sticker.GuildID)
+	assert.Contains(t, gotStickerBody, `name="description"`)
+
+	// BulkOverwriteGlobalApplicationCommands encodes nil slice as [].
+	_, err = c.BulkOverwriteGlobalApplicationCommands(ctx, 1, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "[]", gotBulkBody)
+
+	// CreateInteractionResponse forwards InteractionCallbackDataMessage.Files, skips bot auth,
+	// and decodes InteractionCallbackResponse schema.
+	resp, err := c.CreateInteractionResponse(ctx, 7, "itok", CreateInteractionResponseOptions{
+		WithResponse: true,
+		Response: InteractionResponse{
+			Type: InteractionCallbackTypeChannelMessageWithSource,
+			Data: InteractionCallbackDataMessage{
+				Files: []File{{Name: "note.txt", Reader: strings.NewReader("hello")}},
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, gotInteractionAuth)
+	assert.True(t, gotCallbackFiles)
+	require.NotNil(t, resp)
+	assert.Equal(t, Snowflake(7), resp.Interaction.ID)
+	assert.Equal(t, Snowflake(88), resp.Interaction.ResponseMessageID)
+	require.NotNil(t, resp.Resource)
+	assert.Equal(t, InteractionCallbackTypeChannelMessageWithSource, resp.Resource.Type)
+	require.NotNil(t, resp.Resource.Message)
+	assert.Equal(t, Snowflake(88), resp.Resource.Message.ID)
+}
+
+func TestModels_EmojiUserMemberApplicationFlags(t *testing.T) {
+	// ApplicationFlags iota constant must have type ApplicationFlags.
+	flag := ApplicationFlagAutoModerationRuleCreateBadge
+	assert.Equal(t, ApplicationFlags(1<<6), flag)
+	assert.True(t, flag.Has(ApplicationFlagAutoModerationRuleCreateBadge))
+
+	// Emoji URL helpers return empty string for unicode emojis (ID == 0).
+	unicodeEmoji := Emoji{Name: "👍"}
+	assert.Empty(t, unicodeEmoji.URL())
+	assert.Empty(t, unicodeEmoji.URLWith(ImageFormatPNG, ImageSize64))
+
+	// User.DefaultAvatarIndex treats empty discriminator like "0".
+	u := User{ID: Snowflake(1 << 22), Discriminator: ""}
+	assert.Equal(t, 1, u.DefaultAvatarIndex())
+
+	// User.GuildTagBadgeURL guards against zero guild ID and empty badge.
+	zeroGuildID := Snowflake(0)
+	emptyBadge := ""
+	u.PrimaryGuild = &UserPrimaryGuild{IdentityGuildID: &zeroGuildID, Badge: &emptyBadge}
+	assert.Empty(t, u.GuildTagBadgeURL())
+
+	// FullMember URL helpers fall back to User.ID when Member.ID == 0.
+	fm := FullMember{
+		GuildID: 10, Avatar: "av", Banner: "bn",
+		User: User{ID: 20},
+	}
+	assert.Contains(t, fm.AvatarURL(), "/users/20/")
+	assert.Contains(t, fm.AvatarURLWith(ImageFormatPNG, ImageSize128), "/users/20/")
+	assert.Contains(t, fm.BannerURL(), "/users/20/")
+	assert.Contains(t, fm.BannerURLWith(ImageFormatPNG, ImageSize128), "/users/20/")
+
+	// Member.PartialMember clones RoleIDs slice.
+	m := Member{ID: 1, GuildID: 2, RoleIDs: []Snowflake{10, 20}}
+	pm := m.PartialMember()
+	pm.RoleIDs[0] = 99
+	assert.Equal(t, Snowflake(10), m.RoleIDs[0])
 }
