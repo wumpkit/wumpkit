@@ -59,8 +59,7 @@ func TestClient_ClusterShardRouting(t *testing.T) {
 	defer srv.Close()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	logger := slog.New(slog.DiscardHandler)
 	client := New(ctx, WithToken("t"), WithLogger(logger))
@@ -111,8 +110,7 @@ func TestClient_ClusterShardRouting(t *testing.T) {
 }
 
 func TestClient_SetContextPreservesShutdownCancel(t *testing.T) {
-	parent, parentCancel := context.WithCancel(context.Background())
-	defer parentCancel()
+	parent := t.Context()
 
 	client := New(context.Background(), WithToken("t"), WithLogger(slog.New(slog.DiscardHandler)))
 	client.setContext(parent)
@@ -139,16 +137,14 @@ func TestClient_WebhookEventsHandlerLazyKeyConcurrency(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 10 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"type":0}`))
 			req.Header.Set("X-Signature-Ed25519", strings.Repeat("00", 64))
 			req.Header.Set("X-Signature-Timestamp", "1")
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusUnauthorized, rec.Code)
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -195,18 +191,16 @@ func TestClient_ComputePermissionsHierarchy(t *testing.T) {
 
 	// 3. channel overwrites precedence: @everyone deny -> role allow -> member deny
 	ch := &TextChannel{
-		GuildChannelFields: GuildChannelFields{
-			ChannelFields: ChannelFields{ID: 3001, Type: ChannelTypeGuildText},
-			GuildID:       guildID,
-			PermissionOverwrites: []PermissionOverwrite{
-				{ID: guildID, Type: PermissionOverwriteTypeRole, Deny: PermissionSendMessages},
-				{
-					ID:    roleMod,
-					Type:  PermissionOverwriteTypeRole,
-					Allow: PermissionSendMessages | PermissionEmbedLinks,
-				},
-				{ID: 55, Type: PermissionOverwriteTypeMember, Deny: PermissionEmbedLinks},
+		ID: 3001, Type: ChannelTypeGuildText,
+		GuildID: guildID,
+		PermissionOverwrites: []PermissionOverwrite{
+			{ID: guildID, Type: PermissionOverwriteTypeRole, Deny: PermissionSendMessages},
+			{
+				ID:    roleMod,
+				Type:  PermissionOverwriteTypeRole,
+				Allow: PermissionSendMessages | PermissionEmbedLinks,
 			},
+			{ID: 55, Type: PermissionOverwriteTypeMember, Deny: PermissionEmbedLinks},
 		},
 	}
 	chPerms := client.ComputeChannelPermissions(ctx, mod, ch)
@@ -232,4 +226,75 @@ func TestClient_OptionsNoFatalOnNilOrEmpty(t *testing.T) {
 
 	err := client.StartGateway()
 	require.ErrorContains(t, err, "bot token is required")
+}
+
+func TestClient_SetContextDoesNotCancelDispatcherContext(t *testing.T) {
+	parent, parentCancel := context.WithCancel(context.Background())
+	defer parentCancel()
+
+	client := New(context.Background(), WithToken("t"), WithLogger(slog.New(slog.DiscardHandler)))
+	defer client.Shutdown()
+
+	client.setContext(parent)
+	assert.NoError(
+		t,
+		client.dispatcher.context().Err(),
+		"dispatcher context must remain active after setContext",
+	)
+
+	parentCancel()
+	select {
+	case <-client.dispatcher.context().Done():
+	case <-time.After(time.Second):
+		t.Fatal("dispatcher context should follow the new parent context")
+	}
+}
+
+func TestClient_WithWebhookEventsConfigAndCustomShardManager(t *testing.T) {
+	whCfg := WebhookEventsConfig{
+		Path:         "/custom-hooks",
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 20 * time.Second,
+		IdleTimeout:  90 * time.Second,
+	}
+	customSM := NewShardManager(
+		"custom_token",
+		slog.New(slog.DiscardHandler),
+		nil,
+		WithShardManagerIntents(GatewayIntentMessageContent),
+		WithShardManagerCompression(GatewayCompressionNone),
+	)
+
+	client := New(
+		context.Background(),
+		WithToken("custom_token"),
+		WithWebhookEventsConfig(whCfg),
+		WithShardManager(customSM),
+		WithLogger(slog.New(slog.DiscardHandler)),
+	)
+	defer client.Shutdown()
+
+	assert.Equal(t, whCfg, client.webhookEventsConfig)
+	assert.Equal(t, GatewayIntentMessageContent, client.Intents())
+	assert.Equal(t, GatewayCompressionNone, client.Compression())
+}
+
+func TestClient_ComputeMemberPermissionsAdminReturnsAll(t *testing.T) {
+	ctx := context.Background()
+	cache := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
+	client := New(
+		ctx,
+		WithToken("t"),
+		WithCacheManager(cache),
+		WithLogger(slog.New(slog.DiscardHandler)),
+	)
+	defer client.Shutdown()
+
+	const guildID = Snowflake(1000)
+	const roleAdmin = Snowflake(2002)
+	cache.AddGuild(ctx, Guild{ID: guildID, OwnerID: 9999})
+	cache.AddRole(ctx, Role{ID: roleAdmin, GuildID: guildID, Permissions: PermissionAdministrator})
+
+	admin := Member{GuildID: guildID, ID: 77, RoleIDs: []Snowflake{roleAdmin}}
+	assert.Equal(t, PermissionAll, client.ComputeMemberPermissions(ctx, admin))
 }

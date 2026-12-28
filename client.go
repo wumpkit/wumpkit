@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -55,8 +56,10 @@ type Client struct {
 	isWebhookEventsRunning atomic.Bool                 // indicates whether Webhook Events server is active on this client
 	logger                 Logger                      // logger used throughout the client
 	token                  string                      // bot token (without "Bot " prefix)
+	publicKeyMu            sync.RWMutex                // guards publicKey and publicKeyBytes
 	publicKey              string                      // application public key for HTTP interaction verification
 	publicKeyBytes         ed25519.PublicKey           // pre-parsed ed25519 public key
+	webhookEventsConfig    WebhookEventsConfig         // base configuration for Webhook Events server
 	httpServer             atomic.Pointer[http.Server] // dedicated HTTP interactions server
 	shardManager           *ShardManager               // manages Gateway shard lifecycle
 	*requester                                         // REST API client
@@ -66,16 +69,17 @@ type Client struct {
 
 // clientConfig holds temporary configuration used only during Client initialization in New().
 type clientConfig struct {
-	token               string
-	publicKey           string
-	logger              Logger
-	cacheManager        CacheManager
-	shardManager        *ShardManager
-	requesterConfig     RequesterConfig
-	shardManagerConfig  ShardManagerConfig
-	dispatcherConfig    DispatcherConfig
-	cacheConfig         CacheConfig
-	webhookEventsConfig WebhookEventsConfig
+	token                 string
+	publicKey             string
+	logger                Logger
+	cacheManager          CacheManager
+	shardManager          *ShardManager
+	requesterConfig       RequesterConfig
+	shardManagerConfig    ShardManagerConfig
+	shardManagerConfigSet bool
+	dispatcherConfig      DispatcherConfig
+	cacheConfig           CacheConfig
+	webhookEventsConfig   WebhookEventsConfig
 }
 
 // ClientOption defines a function used to configure Client initialization during creation.
@@ -158,6 +162,7 @@ func WithRESTConfig(config RequesterConfig) ClientOption {
 func WithShardManagerConfig(config ShardManagerConfig) ClientOption {
 	return func(cfg *clientConfig) {
 		cfg.shardManagerConfig = config
+		cfg.shardManagerConfigSet = true
 	}
 }
 
@@ -207,7 +212,7 @@ func WithWebhookEventsConfig(config WebhookEventsConfig) ClientOption {
 // Defaults:
 //   - Logger: stdout logger at Info level.
 //   - Gateway: DefaultShardManagerConfig() (Intents: Guilds | GuildMessages | GuildMembers, Compression: zlib-stream)
-//   - Cache: Default InMemoryCacheManager with all flags enabled
+//   - Cache: Default InMemoryCacheManager with Guilds, Members, Channels, Roles, Users, and VoiceStates enabled.
 //   - REST: DefaultRequesterConfig() (BaseURL: "https://discord.com/api/v10", MaxRetries: 3)
 func New(ctx context.Context, options ...ClientOption) *Client {
 	if ctx == nil {
@@ -225,7 +230,9 @@ func New(ctx context.Context, options ...ClientOption) *Client {
 	}
 
 	for _, option := range options {
-		option(&cfg)
+		if option != nil {
+			option(&cfg)
+		}
 	}
 
 	if cfg.logger == nil {
@@ -243,10 +250,14 @@ func New(ctx context.Context, options ...ClientOption) *Client {
 	disp := newDispatcher(ctx, cacheManager, cfg.logger, cfg.dispatcherConfig.ExecutionMode)
 	req := newRequester(cfg.token, cfg.requesterConfig, cfg.logger)
 
+	pubKey := cfg.publicKey
+	if pubKey == "" && cfg.webhookEventsConfig.PublicKey != "" {
+		pubKey = cfg.webhookEventsConfig.PublicKey
+	}
 	var pubKeyBytes ed25519.PublicKey
-	if cfg.publicKey != "" {
+	if pubKey != "" {
 		if b, err := hex.DecodeString(
-			cfg.publicKey,
+			pubKey,
 		); err == nil &&
 			len(b) == ed25519.PublicKeySize {
 			pubKeyBytes = ed25519.PublicKey(b)
@@ -260,26 +271,31 @@ func New(ctx context.Context, options ...ClientOption) *Client {
 		}
 		sm = NewShardManager(cfg.token, cfg.logger, disp, opts...)
 	} else {
-		applyShardManagerConfig(cfg.shardManagerConfig)(sm)
+		if cfg.shardManagerConfigSet {
+			applyShardManagerConfig(cfg.shardManagerConfig)(sm)
+		}
+		sm.mu.Lock()
 		if sm.dispatcher == nil {
 			sm.dispatcher = disp
 		}
 		if sm.logger == nil {
 			sm.logger = cfg.logger
 		}
+		sm.mu.Unlock()
 	}
 
 	client := &Client{
-		ctx:            ctx,
-		cancel:         cancel,
-		logger:         cfg.logger,
-		token:          cfg.token,
-		publicKey:      cfg.publicKey,
-		publicKeyBytes: pubKeyBytes,
-		shardManager:   sm,
-		requester:      req,
-		CacheManager:   cacheManager,
-		dispatcher:     disp,
+		ctx:                 ctx,
+		cancel:              cancel,
+		logger:              cfg.logger,
+		token:               cfg.token,
+		publicKey:           pubKey,
+		publicKeyBytes:      pubKeyBytes,
+		webhookEventsConfig: cfg.webhookEventsConfig,
+		shardManager:        sm,
+		requester:           req,
+		CacheManager:        cacheManager,
+		dispatcher:          disp,
 	}
 
 	return client
@@ -299,28 +315,35 @@ func (c *Client) StartGateway(options ...GatewayStartOption) error {
 		return errors.New("cannot start Gateway client: bot token is required")
 	}
 
-	for _, opt := range options {
-		opt(c.shardManager)
-	}
-
 	if !c.isGatewayRunning.CompareAndSwap(false, true) {
 		return errors.New("cannot start Gateway client: Gateway is already running on this client")
 	}
 	defer c.isGatewayRunning.Store(false)
 
+	for _, opt := range options {
+		if opt != nil {
+			opt(c.shardManager)
+		}
+	}
+
 	// discover Gateway configuration & recommended shard count if not configured
+	c.shardManager.mu.RLock()
 	totalShards := c.shardManager.totalShards
-	if totalShards <= 0 || c.shardManager.gatewayURL == "" ||
-		c.shardManager.identifyLimiter == nil {
+	gatewayURL := c.shardManager.gatewayURL
+	identifyLimiter := c.shardManager.identifyLimiter
+	c.shardManager.mu.RUnlock()
+
+	if totalShards <= 0 || gatewayURL == "" || identifyLimiter == nil {
 		gatewayBotData, err := c.FetchGatewayBot(c.ctx)
 		if err != nil {
 			return fmt.Errorf("failed fetching gateway bot info: %w", err)
 		}
 
-		if totalShards <= 0 {
-			totalShards = gatewayBotData.Shards
-			c.shardManager.totalShards = totalShards
+		c.shardManager.mu.Lock()
+		if c.shardManager.totalShards <= 0 {
+			c.shardManager.totalShards = gatewayBotData.Shards
 		}
+		totalShards = c.shardManager.totalShards
 		if c.shardManager.gatewayURL == "" {
 			c.shardManager.gatewayURL = gatewayBotData.URL
 		}
@@ -329,6 +352,31 @@ func (c *Client) StartGateway(options ...GatewayStartOption) error {
 				gatewayBotData.SessionStartLimit.MaxConcurrency,
 				5*time.Second,
 			)
+		}
+		shardIDsLen := len(c.shardManager.shardIDs)
+		c.shardManager.mu.Unlock()
+
+		if c.logger != nil {
+			needed := shardIDsLen
+			if needed <= 0 {
+				needed = totalShards
+			}
+			ssl := gatewayBotData.SessionStartLimit
+			if ssl.Total > 0 && ssl.Remaining == 0 {
+				c.logger.Error(
+					"gateway session start limit exhausted",
+					"total", ssl.Total,
+					"remaining", ssl.Remaining,
+					"reset_after_ms", ssl.ResetAfter,
+				)
+			} else if ssl.Total > 0 && ssl.Remaining < needed {
+				c.logger.Warn(
+					"gateway session start limit remaining is less than shards to start",
+					"shards_to_start", needed,
+					"remaining", ssl.Remaining,
+					"reset_after_ms", ssl.ResetAfter,
+				)
+			}
 		}
 	}
 
@@ -361,7 +409,7 @@ func (c *Client) StartGatewayWithSignals(signals ...os.Signal) error {
 	case err := <-errChan:
 		return err
 	case <-sigCtx.Done():
-		if c.logger != nil {
+		if c.ctx.Err() == nil && c.logger != nil {
 			c.logger.Info("OS signal received, initiating graceful shutdown")
 		}
 		c.Shutdown()
@@ -418,7 +466,7 @@ func (c *Client) StartBothWithSignals(
 	case err := <-errChan:
 		return err
 	case <-sigCtx.Done():
-		if c.logger != nil {
+		if c.ctx.Err() == nil && c.logger != nil {
 			c.logger.Info("OS signal received, initiating graceful shutdown")
 		}
 		c.Shutdown()
@@ -434,14 +482,19 @@ func (c *Client) setContext(ctx context.Context) {
 		c.cancel()
 	}
 	c.ctx, c.cancel = context.WithCancel(ctx)
+	if c.dispatcher != nil {
+		c.dispatcher.setContext(c.ctx)
+	}
 }
 
 // StartCluster initializes and starts the client for a specific cluster (subset of shards).
 func (c *Client) StartCluster(ctx context.Context, totalShards int, shardIDs ...int) error {
 	c.setContext(ctx)
 	if c.shardManager != nil {
+		c.shardManager.mu.Lock()
 		c.shardManager.totalShards = totalShards
-		c.shardManager.shardIDs = shardIDs
+		c.shardManager.shardIDs = slices.Clone(shardIDs)
+		c.shardManager.mu.Unlock()
 	}
 	return c.StartGateway()
 }
@@ -450,7 +503,9 @@ func (c *Client) StartCluster(ctx context.Context, totalShards int, shardIDs ...
 func (c *Client) StartShards(ctx context.Context, shardIDs ...int) error {
 	c.setContext(ctx)
 	if c.shardManager != nil {
-		c.shardManager.shardIDs = shardIDs
+		c.shardManager.mu.Lock()
+		c.shardManager.shardIDs = slices.Clone(shardIDs)
+		c.shardManager.mu.Unlock()
 	}
 	return c.StartGateway()
 }
@@ -744,6 +799,9 @@ func (c *Client) ComputeMemberPermissions(ctx context.Context, member Member) Pe
 	var perms Permissions
 	for _, r := range roles {
 		perms.Add(r.Permissions)
+	}
+	if perms.Has(PermissionAdministrator) {
+		return PermissionAll
 	}
 	return perms
 }
