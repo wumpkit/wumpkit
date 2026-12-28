@@ -815,8 +815,8 @@ func (r *RedisCacheManager) GetVoiceChannelMembers(
 		var vs wumpkit.VoiceState
 		pattern := r.prefix + "voicestate:*:" + idStr
 		iter := r.client.Scan(ctx, 0, pattern, 100).Iterator()
-		for iter.Next(ctx) {
-			if r.getJSON(ctx, iter.Val(), wumpkit.CacheFlagVoiceStates, &vs) &&
+		for key := range iter.Vals(ctx) {
+			if r.getJSON(ctx, key, wumpkit.CacheFlagVoiceStates, &vs) &&
 				vs.ChannelID == channelID {
 				if m, ok := r.GetMember(ctx, vs.GuildID, wumpkit.Snowflake(uid)); ok {
 					out[m.ID] = m
@@ -915,7 +915,7 @@ func (r *RedisCacheManager) countKeysByPattern(ctx context.Context, pattern stri
 	ctx = r.ctxOrFallback(ctx)
 	var count int
 	iter := r.client.Scan(ctx, 0, pattern, 200).Iterator()
-	for iter.Next(ctx) {
+	for range iter.Vals(ctx) {
 		count++
 	}
 	if err := iter.Err(); err != nil {
