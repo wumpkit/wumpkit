@@ -16,6 +16,7 @@ package wumpkit
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 )
 
 // CreateGuildTemplateOptions contains parameters for creating a guild template.
@@ -58,7 +59,7 @@ func (r *requester) FetchGuildTemplate(
 ) (GuildTemplate, error) {
 	body, err := r.DoRequest(ctx, Request{
 		Method: "GET",
-		URL:    "/guilds/templates/" + templateCode,
+		URL:    "/guilds/templates/" + url.PathEscape(templateCode),
 	})
 	if err != nil {
 		return GuildTemplate{}, err
@@ -95,7 +96,7 @@ func (r *requester) CreateGuildFromTemplate(
 	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "POST",
-		URL:    "/guilds/templates/" + templateCode,
+		URL:    "/guilds/templates/" + url.PathEscape(templateCode),
 		Body:   reqBody,
 	})
 	if err != nil {
@@ -196,7 +197,7 @@ func (r *requester) SyncGuildTemplate(
 ) (GuildTemplate, error) {
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PUT",
-		URL:    "/guilds/" + guildID.String() + "/templates/" + templateCode,
+		URL:    "/guilds/" + guildID.String() + "/templates/" + url.PathEscape(templateCode),
 	})
 	if err != nil {
 		return GuildTemplate{}, err
@@ -233,7 +234,7 @@ func (r *requester) ModifyGuildTemplate(
 	}
 	body, err := r.DoRequest(ctx, Request{
 		Method: "PATCH",
-		URL:    "/guilds/" + guildID.String() + "/templates/" + templateCode,
+		URL:    "/guilds/" + guildID.String() + "/templates/" + url.PathEscape(templateCode),
 		Body:   reqBody,
 	})
 	if err != nil {
@@ -266,7 +267,7 @@ func (r *requester) DeleteGuildTemplate(
 ) error {
 	body, err := r.DoRequest(ctx, Request{
 		Method: "DELETE",
-		URL:    "/guilds/" + guildID.String() + "/templates/" + templateCode,
+		URL:    "/guilds/" + guildID.String() + "/templates/" + url.PathEscape(templateCode),
 	})
 	if err != nil {
 		return err
