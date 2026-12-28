@@ -124,7 +124,7 @@ bot.OnInteractionCreate(func(ctx context.Context, event wumpkit.InteractionCreat
 
 **Other `any` fields on interaction responses:**
 - `InteractionCallbackData.Data` (`any`) when building raw callback payloads by hand.
-- `InteractionCallbackResource.Activity` (`any`) on interaction response resources.
+- `InteractionCallbackResource.ActivityInstance` (`any`) on interaction response resources.
 
 ---
 
