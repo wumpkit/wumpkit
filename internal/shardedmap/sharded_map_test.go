@@ -120,3 +120,93 @@ func TestShardedMap_ConcurrentAccess(t *testing.T) {
 	wg.Wait()
 	assert.Equal(t, workers*opsPerWorker, m.Len())
 }
+
+func TestShardedMap_ReadAndComputeDelete(t *testing.T) {
+	m := shardedmap.New[string, map[int]struct{}](8)
+
+	// Read on missing key
+	var sawExists bool
+	m.Read("missing", func(val map[int]struct{}, exists bool) {
+		sawExists = exists
+		assert.Nil(t, val)
+	})
+	assert.False(t, sawExists)
+
+	// ComputeDelete with keep=false on missing key must not insert
+	m.ComputeDelete("missing", func(val map[int]struct{}, exists bool) (map[int]struct{}, bool) {
+		assert.False(t, exists)
+		return nil, false
+	})
+	assert.False(t, m.Has("missing"))
+	assert.Equal(t, 0, m.Len())
+
+	// Insert and update via ComputeDelete
+	m.ComputeDelete("k", func(val map[int]struct{}, exists bool) (map[int]struct{}, bool) {
+		assert.False(t, exists)
+		return map[int]struct{}{1: {}, 2: {}}, true
+	})
+	var gotLen int
+	m.Read("k", func(val map[int]struct{}, exists bool) {
+		assert.True(t, exists)
+		gotLen = len(val)
+	})
+	assert.Equal(t, 2, gotLen)
+
+	// Remove one entry, keep key
+	m.ComputeDelete("k", func(val map[int]struct{}, exists bool) (map[int]struct{}, bool) {
+		assert.True(t, exists)
+		delete(val, 1)
+		return val, len(val) > 0
+	})
+	m.Read("k", func(val map[int]struct{}, exists bool) {
+		assert.True(t, exists)
+		gotLen = len(val)
+	})
+	assert.Equal(t, 1, gotLen)
+
+	// Remove last entry, delete key atomically
+	m.ComputeDelete("k", func(val map[int]struct{}, exists bool) (map[int]struct{}, bool) {
+		assert.True(t, exists)
+		delete(val, 2)
+		return nil, len(val) > 0
+	})
+	assert.False(t, m.Has("k"))
+
+	// Concurrent Read / Compute / ComputeDelete on shared map values
+	var wg sync.WaitGroup
+	for w := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 200 {
+				m.Compute("shared", func(val map[int]struct{}, exists bool) map[int]struct{} {
+					if !exists || val == nil {
+						val = make(map[int]struct{})
+					}
+					val[id*1000+i] = struct{}{}
+					return val
+				})
+				m.Read("shared", func(val map[int]struct{}, exists bool) {
+					_ = len(val)
+					for k := range val {
+						_ = k
+					}
+				})
+				m.ComputeDelete(
+					"shared",
+					func(val map[int]struct{}, exists bool) (map[int]struct{}, bool) {
+						if !exists || val == nil {
+							return nil, false
+						}
+						delete(val, id*1000+i)
+						if len(val) == 0 {
+							return nil, false
+						}
+						return val, true
+					})
+			}
+		}(w)
+	}
+	wg.Wait()
+	assert.False(t, m.Has("shared"))
+}

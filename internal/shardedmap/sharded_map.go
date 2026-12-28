@@ -140,3 +140,28 @@ func (m Map[K, V]) ModifyIfPresent(key K, fn func(val V) V) bool {
 	s.items[key] = fn(current)
 	return true
 }
+
+// Read executes fn under the shard's read lock with the current value for key.
+// Callers must not retain or mutate reference-typed values outside fn.
+func (m Map[K, V]) Read(key K, fn func(val V, exists bool)) {
+	s := m.getShard(key)
+	s.RLock()
+	defer s.RUnlock()
+	val, exists := s.items[key]
+	fn(val, exists)
+}
+
+// ComputeDelete atomically updates or deletes key under the shard's write lock.
+// If fn returns keep == true, key is set to newVal; otherwise key is deleted if present.
+func (m Map[K, V]) ComputeDelete(key K, fn func(val V, exists bool) (newVal V, keep bool)) {
+	s := m.getShard(key)
+	s.Lock()
+	defer s.Unlock()
+	current, exists := s.items[key]
+	newVal, keep := fn(current, exists)
+	if keep {
+		s.items[key] = newVal
+	} else if exists {
+		delete(s.items, key)
+	}
+}
