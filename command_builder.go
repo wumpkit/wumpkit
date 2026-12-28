@@ -16,24 +16,24 @@ package wumpkit
 // NewStringChoice creates a string option choice.
 func NewStringChoice(name, value string) ApplicationCommandOptionChoiceString {
 	return ApplicationCommandOptionChoiceString{
-		ChoiceOptionBase: ChoiceOptionBase{Name: name},
-		Value:            value,
+		Name:  name,
+		Value: value,
 	}
 }
 
 // NewIntegerChoice creates an integer option choice.
 func NewIntegerChoice(name string, value int) ApplicationCommandOptionChoiceInteger {
 	return ApplicationCommandOptionChoiceInteger{
-		ChoiceOptionBase: ChoiceOptionBase{Name: name},
-		Value:            value,
+		Name:  name,
+		Value: value,
 	}
 }
 
 // NewFloatChoice creates a float option choice.
 func NewFloatChoice(name string, value float64) ApplicationCommandOptionChoiceFloat {
 	return ApplicationCommandOptionChoiceFloat{
-		ChoiceOptionBase: ChoiceOptionBase{Name: name},
-		Value:            value,
+		Name:  name,
+		Value: value,
 	}
 }
 
@@ -96,17 +96,11 @@ func (b *SlashCommandBuilder) AddStringOption(
 	choices ...ApplicationCommandOptionChoiceString,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionString{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeString,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
-		ChoiceFieldsString: ChoiceFieldsString{
-			Choices: choices,
-		},
+		Type:        ApplicationCommandOptionTypeString,
+		Name:        name,
+		Description: description,
+		Required:    required,
+		Choices:     choices,
 	})
 	return b
 }
@@ -118,17 +112,11 @@ func (b *SlashCommandBuilder) AddIntegerOption(
 	choices ...ApplicationCommandOptionChoiceInteger,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionInteger{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeInteger,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
-		ChoiceFieldsInteger: ChoiceFieldsInteger{
-			Choices: choices,
-		},
+		Type:        ApplicationCommandOptionTypeInteger,
+		Name:        name,
+		Description: description,
+		Required:    required,
+		Choices:     choices,
 	})
 	return b
 }
@@ -140,17 +128,11 @@ func (b *SlashCommandBuilder) AddFloatOption(
 	choices ...ApplicationCommandOptionChoiceFloat,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionFloat{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeFloat,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
-		ChoiceFieldsFloat: ChoiceFieldsFloat{
-			Choices: choices,
-		},
+		Type:        ApplicationCommandOptionTypeFloat,
+		Name:        name,
+		Description: description,
+		Required:    required,
+		Choices:     choices,
 	})
 	return b
 }
@@ -161,14 +143,10 @@ func (b *SlashCommandBuilder) AddBooleanOption(
 	required bool,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionBool{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeBool,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
+		Type:        ApplicationCommandOptionTypeBool,
+		Name:        name,
+		Description: description,
+		Required:    required,
 	})
 	return b
 }
@@ -179,14 +157,10 @@ func (b *SlashCommandBuilder) AddUserOption(
 	required bool,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionUser{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeUser,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
+		Type:        ApplicationCommandOptionTypeUser,
+		Name:        name,
+		Description: description,
+		Required:    required,
 	})
 	return b
 }
@@ -198,17 +172,11 @@ func (b *SlashCommandBuilder) AddChannelOption(
 	channelTypes ...ChannelType,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionChannel{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeChannel,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
-		ChannelConstraints: ChannelConstraints{
-			ChannelTypes: channelTypes,
-		},
+		Type:         ApplicationCommandOptionTypeChannel,
+		Name:         name,
+		Description:  description,
+		Required:     required,
+		ChannelTypes: channelTypes,
 	})
 	return b
 }
@@ -219,14 +187,10 @@ func (b *SlashCommandBuilder) AddRoleOption(
 	required bool,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionRole{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeRole,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
+		Type:        ApplicationCommandOptionTypeRole,
+		Name:        name,
+		Description: description,
+		Required:    required,
 	})
 	return b
 }
@@ -237,14 +201,10 @@ func (b *SlashCommandBuilder) AddMentionableOption(
 	required bool,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionMentionable{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeMentionable,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
+		Type:        ApplicationCommandOptionTypeMentionable,
+		Name:        name,
+		Description: description,
+		Required:    required,
 	})
 	return b
 }
@@ -255,14 +215,10 @@ func (b *SlashCommandBuilder) AddAttachmentOption(
 	required bool,
 ) *SlashCommandBuilder {
 	b.cmd.Options = append(b.cmd.Options, &ApplicationCommandOptionAttachment{
-		OptionBase: OptionBase{
-			Type:        ApplicationCommandOptionTypeAttachment,
-			Name:        name,
-			Description: description,
-		},
-		RequiredBase: RequiredBase{
-			Required: required,
-		},
+		Type:        ApplicationCommandOptionTypeAttachment,
+		Name:        name,
+		Description: description,
+		Required:    required,
 	})
 	return b
 }
@@ -276,9 +232,7 @@ func (b *SlashCommandBuilder) AddOption(opt ApplicationCommandOption) *SlashComm
 // Reset clears the builder state, allowing it to be reused.
 func (b *SlashCommandBuilder) Reset() {
 	b.cmd = ChatInputCommand{
-		ApplicationCommandBase: ApplicationCommandBase{
-			Type: ApplicationCommandTypeChatInput,
-		},
+		Type: ApplicationCommandTypeChatInput,
 	}
 }
 
@@ -329,9 +283,7 @@ func (b *UserCommandBuilder) SetContexts(contexts ...InteractionContextType) *Us
 // Reset clears the builder state, allowing it to be reused.
 func (b *UserCommandBuilder) Reset() {
 	b.cmd = ApplicationUserCommand{
-		ApplicationCommandBase: ApplicationCommandBase{
-			Type: ApplicationCommandTypeUser,
-		},
+		Type: ApplicationCommandTypeUser,
 	}
 }
 
@@ -386,9 +338,7 @@ func (b *MessageCommandBuilder) SetContexts(
 // Reset clears the builder state, allowing it to be reused.
 func (b *MessageCommandBuilder) Reset() {
 	b.cmd = ApplicationMessageCommand{
-		ApplicationCommandBase: ApplicationCommandBase{
-			Type: ApplicationCommandTypeMessage,
-		},
+		Type: ApplicationCommandTypeMessage,
 	}
 }
 

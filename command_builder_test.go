@@ -123,3 +123,64 @@ func TestUnmarshalApplicationCommandAndOption_NilOnError(t *testing.T) {
 		assert.Nil(t, opt, "opt type=%d", typ)
 	}
 }
+
+func TestApplicationCommand_SubCommandGroupAndOmitEmpty(t *testing.T) {
+	raw := `{
+		"type": 1,
+		"name": "admin",
+		"description": "Admin commands",
+		"options": [
+			{
+				"type": 2,
+				"name": "users",
+				"description": "User management",
+				"options": [
+					{
+						"type": 1,
+						"name": "ban",
+						"description": "Ban a user",
+						"options": [
+							{"type": 6, "name": "target", "description": "User to ban", "required": true}
+						]
+					}
+				]
+			}
+		]
+	}`
+
+	cmd, err := UnmarshalApplicationCommand([]byte(raw))
+	require.NoError(t, err)
+	chatCmd, ok := cmd.(*ChatInputCommand)
+	require.True(t, ok)
+	require.Len(t, chatCmd.Options, 1)
+
+	grp, ok := chatCmd.Options[0].(*ApplicationCommandOptionSubCommandGroup)
+	require.True(
+		t,
+		ok,
+		"SubCommandGroup must unmarshal into *ApplicationCommandOptionSubCommandGroup",
+	)
+	assert.Equal(t, "users", grp.Name)
+	require.Len(t, grp.Options, 1)
+	assert.Equal(t, "ban", grp.Options[0].Name)
+	require.Len(t, grp.Options[0].Options, 1)
+	targetOpt, ok := grp.Options[0].Options[0].(*ApplicationCommandOptionUser)
+	require.True(t, ok)
+	assert.Equal(t, "target", targetOpt.Name)
+
+	// Reusing ChatInputCommand clears stale Options when omitted.
+	require.NoError(
+		t,
+		json.Unmarshal([]byte(`{"type":1,"name":"ping","description":"Ping"}`), chatCmd),
+	)
+	assert.Nil(t, chatCmd.Options)
+
+	// Zero DefaultMemberPermissions and zero IDs must be omitted from JSON.
+	data, err := json.Marshal(chatCmd)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "default_member_permissions")
+	assert.NotContains(t, string(data), `"id":`)
+	assert.NotContains(t, string(data), `"application_id":`)
+	assert.NotContains(t, string(data), `"guild_id":`)
+	assert.NotContains(t, string(data), `"version":`)
+}

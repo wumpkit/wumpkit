@@ -382,6 +382,39 @@ func (o *ApplicationCommandOptionSubCommand) MarshalJSON() ([]byte, error) {
 	return json.Marshal((*NoMethod)(o))
 }
 
+var _ json.Unmarshaler = (*ApplicationCommandOptionSubCommand)(nil)
+
+func (o *ApplicationCommandOptionSubCommand) UnmarshalJSON(buf []byte) error {
+	type tempSubCommand struct {
+		OptionBase
+		Options []json.RawMessage `json:"options,omitempty"`
+	}
+
+	var temp tempSubCommand
+	if err := json.Unmarshal(buf, &temp); err != nil {
+		return err
+	}
+
+	o.OptionBase = temp.OptionBase
+	if temp.Options != nil {
+		o.Options = make([]ApplicationCommandOption, 0, len(temp.Options))
+		for i := range len(temp.Options) {
+			if len(temp.Options[i]) == 0 || bytes.Equal(temp.Options[i], []byte("null")) {
+				continue
+			}
+			option, err := UnmarshalApplicationCommandOption(temp.Options[i])
+			if err != nil {
+				return err
+			}
+			o.Options = append(o.Options, option)
+		}
+	} else {
+		o.Options = nil
+	}
+
+	return nil
+}
+
 // ApplicationCommandOptionSubCommandGroup represents a sub-command group option.
 //
 // Reference: https://discord.com/developers/docs/interactions/application-commands#application-command-object-application-command-option-structure
@@ -480,7 +513,7 @@ func UnmarshalApplicationCommandOption(buf []byte) (ApplicationCommandOption, er
 		}
 		return &o, nil
 	case ApplicationCommandOptionTypeSubCommandGroup:
-		var o ApplicationCommandOptionSubCommand
+		var o ApplicationCommandOptionSubCommandGroup
 		if err := json.Unmarshal(buf, &o); err != nil {
 			return nil, err
 		}
@@ -641,13 +674,13 @@ type ApplicationCommandBase struct {
 	Type ApplicationCommandType `json:"type"`
 
 	// ID is the unique ID of the command.
-	ID Snowflake `json:"id"`
+	ID Snowflake `json:"id,omitempty"`
 
 	// ApplicationID is the ID of the parent application.
-	ApplicationID Snowflake `json:"application_id"`
+	ApplicationID Snowflake `json:"application_id,omitempty"`
 
 	// GuildID is the guild ID of the command, if not global.
-	GuildID Snowflake `json:"guild_id"`
+	GuildID Snowflake `json:"guild_id,omitempty"`
 
 	// Name is the name of the command.
 	//
@@ -670,14 +703,14 @@ type ApplicationCommandBase struct {
 	// Info:
 	//  - Represented as a bit set.
 	//  - Set to "0" to disable the command for everyone except admins by default.
-	DefaultMemberPermissions Permissions `json:"default_member_permissions"`
+	DefaultMemberPermissions Permissions `json:"default_member_permissions,omitempty"`
 
 	// DefaultPermission indicates whether the command is enabled by default when the app is added to a guild.
 	//
 	// Info:
 	//  - Defaults to true.
 	//  - Deprecated; use DefaultMemberPermissions or Contexts instead.
-	DefaultPermission bool `json:"default_permission"`
+	DefaultPermission bool `json:"default_permission,omitempty"`
 
 	// NSFW indicates whether the command is age-restricted.
 	//
@@ -699,7 +732,7 @@ type ApplicationCommandBase struct {
 	Contexts []InteractionContextType `json:"contexts"`
 
 	// Version is the autoincrementing version identifier updated during substantial record changes.
-	Version Snowflake `json:"version"`
+	Version Snowflake `json:"version,omitempty"`
 }
 
 func (a *ApplicationCommandBase) GetType() ApplicationCommandType {
@@ -818,6 +851,8 @@ func (c *ChatInputCommand) UnmarshalJSON(buf []byte) error {
 			}
 			c.Options = append(c.Options, option)
 		}
+	} else {
+		c.Options = nil
 	}
 
 	return nil
