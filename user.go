@@ -397,7 +397,7 @@ func (u *User) DisplayName() string {
 //
 //	index := user.DefaultAvatarIndex()
 func (u *User) DefaultAvatarIndex() int {
-	if u.Discriminator == "0" {
+	if u.Discriminator == "0" || u.Discriminator == "" {
 		return int((u.ID >> 22) % 6)
 	}
 	id, _ := strconv.Atoi(u.Discriminator)
@@ -442,7 +442,8 @@ func (u *User) AvatarDecorationURLWith(size ImageSize) string {
 //	url := user.GuildTagBadgeURL()
 func (u *User) GuildTagBadgeURL() string {
 	if u.PrimaryGuild != nil && u.PrimaryGuild.IdentityGuildID != nil &&
-		u.PrimaryGuild.Badge != nil {
+		*u.PrimaryGuild.IdentityGuildID != 0 && u.PrimaryGuild.Badge != nil &&
+		*u.PrimaryGuild.Badge != "" {
 		return GuildTagBadgeURL(
 			*u.PrimaryGuild.IdentityGuildID, *u.PrimaryGuild.Badge,
 			ImageFormatDefault, ImageSizeDefault,
