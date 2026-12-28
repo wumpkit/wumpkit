@@ -192,7 +192,7 @@ func (r *requester) FetchWebhookWithToken(
 ) (Webhook, error) {
 	return requestJSON[Webhook](ctx, r, Request{
 		Method: http.MethodGet,
-		URL:    fmt.Sprintf("/webhooks/%s/%s", webhookID, token),
+		URL:    fmt.Sprintf("/webhooks/%s/%s", webhookID, url.PathEscape(token)),
 		NoAuth: true,
 	})
 }
@@ -234,7 +234,7 @@ func (r *requester) ModifyWebhookWithToken(
 
 	return requestJSON[Webhook](ctx, r, Request{
 		Method: http.MethodPatch,
-		URL:    fmt.Sprintf("/webhooks/%s/%s", webhookID, token),
+		URL:    fmt.Sprintf("/webhooks/%s/%s", webhookID, url.PathEscape(token)),
 		Body:   payload,
 		Reason: opts.Reason,
 		NoAuth: true,
@@ -275,7 +275,7 @@ func (r *requester) DeleteWebhookWithToken(
 	}
 	return requestVoid(ctx, r, Request{
 		Method: http.MethodDelete,
-		URL:    fmt.Sprintf("/webhooks/%s/%s", webhookID, token),
+		URL:    fmt.Sprintf("/webhooks/%s/%s", webhookID, url.PathEscape(token)),
 		Reason: auditReason,
 		NoAuth: true,
 	})
@@ -298,7 +298,7 @@ func (r *requester) ExecuteWebhook(
 		query.Set("thread_id", opts.ThreadID.String())
 	}
 
-	endpoint := fmt.Sprintf("/webhooks/%s/%s", webhookID, token)
+	endpoint := fmt.Sprintf("/webhooks/%s/%s", webhookID, url.PathEscape(token))
 	if q := query.Encode(); q != "" {
 		endpoint += "?" + q
 	}
@@ -308,13 +308,22 @@ func (r *requester) ExecuteWebhook(
 		if err != nil {
 			return Message{}, fmt.Errorf("failed to marshal ExecuteWebhookOptions: %w", err)
 		}
-		return requestMultipartJSON[Message](ctx, r, MultipartRequest{
+		req := MultipartRequest{
 			Method:      http.MethodPost,
 			URL:         endpoint,
 			PayloadJSON: payload,
 			Files:       opts.Files,
 			NoAuth:      true,
-		})
+		}
+		if !opts.Wait {
+			body, err := r.DoMultipartRequest(ctx, req)
+			if err != nil {
+				return Message{}, err
+			}
+			_ = body.Close()
+			return Message{}, nil
+		}
+		return requestMultipartJSON[Message](ctx, r, req)
 	}
 
 	payload, err := json.Marshal(opts)
@@ -350,7 +359,12 @@ func (r *requester) FetchWebhookMessage(
 	messageID Snowflake,
 	threadID ...Snowflake,
 ) (Message, error) {
-	endpoint := fmt.Sprintf("/webhooks/%s/%s/messages/%s", webhookID, token, messageID)
+	endpoint := fmt.Sprintf(
+		"/webhooks/%s/%s/messages/%s",
+		webhookID,
+		url.PathEscape(token),
+		messageID,
+	)
 	if len(threadID) > 0 && threadID[0] != 0 {
 		endpoint += fmt.Sprintf("?thread_id=%s", threadID[0])
 	}
@@ -371,7 +385,12 @@ func (r *requester) EditWebhookMessage(
 	messageID Snowflake,
 	opts EditWebhookMessageOptions,
 ) (Message, error) {
-	endpoint := fmt.Sprintf("/webhooks/%s/%s/messages/%s", webhookID, token, messageID)
+	endpoint := fmt.Sprintf(
+		"/webhooks/%s/%s/messages/%s",
+		webhookID,
+		url.PathEscape(token),
+		messageID,
+	)
 	if opts.ThreadID != 0 {
 		endpoint += fmt.Sprintf("?thread_id=%s", opts.ThreadID)
 	}
@@ -413,7 +432,12 @@ func (r *requester) DeleteWebhookMessage(
 	messageID Snowflake,
 	threadID ...Snowflake,
 ) error {
-	endpoint := fmt.Sprintf("/webhooks/%s/%s/messages/%s", webhookID, token, messageID)
+	endpoint := fmt.Sprintf(
+		"/webhooks/%s/%s/messages/%s",
+		webhookID,
+		url.PathEscape(token),
+		messageID,
+	)
 	if len(threadID) > 0 && threadID[0] != 0 {
 		endpoint += fmt.Sprintf("?thread_id=%s", threadID[0])
 	}
@@ -442,7 +466,7 @@ func (r *requester) ExecuteSlackWebhook(
 	if len(threadID) > 0 && threadID[0] != 0 {
 		query.Set("thread_id", threadID[0].String())
 	}
-	endpoint := fmt.Sprintf("/webhooks/%s/%s/slack", webhookID, token)
+	endpoint := fmt.Sprintf("/webhooks/%s/%s/slack", webhookID, url.PathEscape(token))
 	if q := query.Encode(); q != "" {
 		endpoint += "?" + q
 	}
@@ -472,7 +496,7 @@ func (r *requester) ExecuteGitHubWebhook(
 	if len(threadID) > 0 && threadID[0] != 0 {
 		query.Set("thread_id", threadID[0].String())
 	}
-	endpoint := fmt.Sprintf("/webhooks/%s/%s/github", webhookID, token)
+	endpoint := fmt.Sprintf("/webhooks/%s/%s/github", webhookID, url.PathEscape(token))
 	if q := query.Encode(); q != "" {
 		endpoint += "?" + q
 	}
