@@ -16,6 +16,7 @@ package wumpkit
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 )
 
 // InteractionCallbackType represents the type of an interaction callback.
@@ -120,18 +121,33 @@ type CreateInteractionResponseOptions struct {
 	WithResponse bool
 }
 
+// InteractionCallbackInteraction represents interaction metadata returned in an interaction callback response.
+//
+// Reference: https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-callback-interaction-callback-interaction-object
+type InteractionCallbackInteraction struct {
+	ID                       Snowflake       `json:"id"`
+	Type                     InteractionType `json:"type"`
+	ActivityInstanceID       string          `json:"activity_instance_id,omitempty"`
+	ResponseMessageID        Snowflake       `json:"response_message_id,omitempty"`
+	ResponseMessageLoading   bool            `json:"response_message_loading,omitempty"`
+	ResponseMessageEphemeral bool            `json:"response_message_ephemeral,omitempty"`
+}
+
 // InteractionCallbackResource represents resource metadata returned in an interaction callback response.
+//
+// Reference: https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-callback-interaction-callback-resource-object
 type InteractionCallbackResource struct {
-	ID       Snowflake       `json:"id"`
-	Type     InteractionType `json:"type"`
-	Activity any             `json:"activity,omitempty"`
-	Message  *Message        `json:"message,omitempty"`
+	Type             InteractionCallbackType `json:"type"`
+	ActivityInstance any                     `json:"activity_instance,omitempty"`
+	Message          *Message                `json:"message,omitempty"`
 }
 
 // InteractionCallbackResponse represents the response when with_response=true is requested.
+//
+// Reference: https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-callback-interaction-callback-response-object
 type InteractionCallbackResponse struct {
-	Interaction InteractionCallbackResource  `json:"interaction"`
-	Resource    *InteractionCallbackResource `json:"resource,omitempty"`
+	Interaction InteractionCallbackInteraction `json:"interaction"`
+	Resource    *InteractionCallbackResource   `json:"resource,omitempty"`
 }
 
 // CreateFollowupMessageOptions contains parameters for creating an interaction followup message.
@@ -144,7 +160,7 @@ type CreateFollowupMessageOptions struct {
 	AllowedMentions *AllowedMentions   `json:"allowed_mentions,omitempty"`
 	Components      []Component        `json:"components,omitempty"`
 	Files           []File             `json:"-"`
-	PayloadJSON     string             `json:"payload_json,omitempty"`
+	PayloadJSON     string             `json:"-"`
 	Attachments     []Attachment       `json:"attachments,omitempty"`
 	Flags           MessageFlags       `json:"flags,omitempty"`
 	ThreadName      string             `json:"thread_name,omitempty"`
@@ -172,12 +188,25 @@ func (r *requester) CreateInteractionResponse(
 	interactionToken string,
 	opts CreateInteractionResponseOptions,
 ) (*InteractionCallbackResponse, error) {
-	endpoint := "/interactions/" + interactionID.String() + "/" + interactionToken + "/callback"
+	endpoint := "/interactions/" + interactionID.String() + "/" +
+		url.PathEscape(interactionToken) + "/callback"
 	if opts.WithResponse {
 		endpoint += "?with_response=true"
 	}
 
-	if len(opts.Files) > 0 {
+	files := opts.Files
+	if len(files) == 0 {
+		switch data := opts.Response.Data.(type) {
+		case InteractionCallbackDataMessage:
+			files = data.Files
+		case *InteractionCallbackDataMessage:
+			if data != nil {
+				files = data.Files
+			}
+		}
+	}
+
+	if len(files) > 0 {
 		payloadBytes, err := json.Marshal(opts.Response)
 		if err != nil {
 			return nil, err
@@ -186,7 +215,8 @@ func (r *requester) CreateInteractionResponse(
 			Method:      "POST",
 			URL:         endpoint,
 			PayloadJSON: payloadBytes,
-			Files:       opts.Files,
+			Files:       files,
+			NoAuth:      true,
 		})
 		if err != nil {
 			return nil, err
@@ -211,6 +241,7 @@ func (r *requester) CreateInteractionResponse(
 		Method: "POST",
 		URL:    endpoint,
 		Body:   reqBody,
+		NoAuth: true,
 	})
 	if err != nil {
 		return nil, err
@@ -235,10 +266,13 @@ func (r *requester) FetchOriginalInteractionResponse(
 	applicationID Snowflake,
 	interactionToken string,
 ) (Message, error) {
-	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken + "/messages/@original"
+	endpoint := "/webhooks/" + applicationID.String() + "/" + url.PathEscape(
+		interactionToken,
+	) + "/messages/@original"
 	body, err := r.DoRequest(ctx, Request{
 		Method: "GET",
 		URL:    endpoint,
+		NoAuth: true,
 	})
 	if err != nil {
 		return Message{}, err
@@ -267,7 +301,9 @@ func (r *requester) EditOriginalInteractionResponse(
 	interactionToken string,
 	opts EditFollowupMessageOptions,
 ) (Message, error) {
-	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken + "/messages/@original"
+	endpoint := "/webhooks/" + applicationID.String() + "/" + url.PathEscape(
+		interactionToken,
+	) + "/messages/@original"
 
 	if len(opts.Files) > 0 {
 		payloadBytes, err := json.Marshal(opts)
@@ -279,6 +315,7 @@ func (r *requester) EditOriginalInteractionResponse(
 			URL:         endpoint,
 			PayloadJSON: payloadBytes,
 			Files:       opts.Files,
+			NoAuth:      true,
 		})
 		if err != nil {
 			return Message{}, err
@@ -300,6 +337,7 @@ func (r *requester) EditOriginalInteractionResponse(
 		Method: "PATCH",
 		URL:    endpoint,
 		Body:   reqBody,
+		NoAuth: true,
 	})
 	if err != nil {
 		return Message{}, err
@@ -327,10 +365,13 @@ func (r *requester) DeleteOriginalInteractionResponse(
 	applicationID Snowflake,
 	interactionToken string,
 ) error {
-	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken + "/messages/@original"
+	endpoint := "/webhooks/" + applicationID.String() + "/" + url.PathEscape(
+		interactionToken,
+	) + "/messages/@original"
 	body, err := r.DoRequest(ctx, Request{
 		Method: "DELETE",
 		URL:    endpoint,
+		NoAuth: true,
 	})
 	if err != nil {
 		return err
@@ -348,7 +389,7 @@ func (r *requester) CreateFollowupMessage(
 	interactionToken string,
 	opts CreateFollowupMessageOptions,
 ) (Message, error) {
-	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken
+	endpoint := "/webhooks/" + applicationID.String() + "/" + url.PathEscape(interactionToken)
 
 	if len(opts.Files) > 0 {
 		payloadBytes, err := json.Marshal(opts)
@@ -360,6 +401,7 @@ func (r *requester) CreateFollowupMessage(
 			URL:         endpoint,
 			PayloadJSON: payloadBytes,
 			Files:       opts.Files,
+			NoAuth:      true,
 		})
 		if err != nil {
 			return Message{}, err
@@ -381,6 +423,7 @@ func (r *requester) CreateFollowupMessage(
 		Method: "POST",
 		URL:    endpoint,
 		Body:   reqBody,
+		NoAuth: true,
 	})
 	if err != nil {
 		return Message{}, err
@@ -409,10 +452,13 @@ func (r *requester) FetchFollowupMessage(
 	interactionToken string,
 	messageID Snowflake,
 ) (Message, error) {
-	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken + "/messages/" + messageID.String()
+	endpoint := "/webhooks/" + applicationID.String() + "/" + url.PathEscape(
+		interactionToken,
+	) + "/messages/" + messageID.String()
 	body, err := r.DoRequest(ctx, Request{
 		Method: "GET",
 		URL:    endpoint,
+		NoAuth: true,
 	})
 	if err != nil {
 		return Message{}, err
@@ -442,7 +488,9 @@ func (r *requester) EditFollowupMessage(
 	messageID Snowflake,
 	opts EditFollowupMessageOptions,
 ) (Message, error) {
-	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken + "/messages/" + messageID.String()
+	endpoint := "/webhooks/" + applicationID.String() + "/" + url.PathEscape(
+		interactionToken,
+	) + "/messages/" + messageID.String()
 
 	if len(opts.Files) > 0 {
 		payloadBytes, err := json.Marshal(opts)
@@ -454,6 +502,7 @@ func (r *requester) EditFollowupMessage(
 			URL:         endpoint,
 			PayloadJSON: payloadBytes,
 			Files:       opts.Files,
+			NoAuth:      true,
 		})
 		if err != nil {
 			return Message{}, err
@@ -475,6 +524,7 @@ func (r *requester) EditFollowupMessage(
 		Method: "PATCH",
 		URL:    endpoint,
 		Body:   reqBody,
+		NoAuth: true,
 	})
 	if err != nil {
 		return Message{}, err
@@ -503,10 +553,13 @@ func (r *requester) DeleteFollowupMessage(
 	interactionToken string,
 	messageID Snowflake,
 ) error {
-	endpoint := "/webhooks/" + applicationID.String() + "/" + interactionToken + "/messages/" + messageID.String()
+	endpoint := "/webhooks/" + applicationID.String() + "/" + url.PathEscape(
+		interactionToken,
+	) + "/messages/" + messageID.String()
 	body, err := r.DoRequest(ctx, Request{
 		Method: "DELETE",
 		URL:    endpoint,
+		NoAuth: true,
 	})
 	if err != nil {
 		return err
