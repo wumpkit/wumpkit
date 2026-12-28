@@ -16,7 +16,6 @@ package wumpkit
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 )
@@ -680,6 +679,65 @@ type GuildWidget struct {
 	PresenceCount int `json:"presence_count"`
 }
 
+var _ json.Unmarshaler = (*GuildWidget)(nil)
+
+// UnmarshalJSON implements json.Unmarshaler for GuildWidget.
+// Widget channel objects omit the "type" field, so they decode into *UnknownChannel
+// preserving ID and Raw JSON (unless "type" is explicitly present).
+func (g *GuildWidget) UnmarshalJSON(buf []byte) error {
+	type tempGuildWidget struct {
+		ID            Snowflake         `json:"id"`
+		Name          string            `json:"name"`
+		InstantInvite string            `json:"instant_invite,omitempty"`
+		Channels      []json.RawMessage `json:"channels"`
+		Members       []User            `json:"members"`
+		PresenceCount int               `json:"presence_count"`
+	}
+
+	var temp tempGuildWidget
+	if err := json.Unmarshal(buf, &temp); err != nil {
+		return err
+	}
+
+	g.ID = temp.ID
+	g.Name = temp.Name
+	g.InstantInvite = temp.InstantInvite
+	g.Members = temp.Members
+	g.PresenceCount = temp.PresenceCount
+
+	if temp.Channels != nil {
+		g.Channels = make([]Channel, 0, len(temp.Channels))
+		for _, raw := range temp.Channels {
+			if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+				continue
+			}
+			var meta struct {
+				Type *ChannelType `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &meta); err != nil {
+				return err
+			}
+			if meta.Type != nil {
+				ch, err := UnmarshalChannel(raw)
+				if err != nil {
+					return err
+				}
+				g.Channels = append(g.Channels, ch)
+				continue
+			}
+			var unk UnknownChannel
+			if err := json.Unmarshal(raw, &unk); err != nil {
+				return err
+			}
+			g.Channels = append(g.Channels, &unk)
+		}
+	} else {
+		g.Channels = nil
+	}
+
+	return nil
+}
+
 // OnboardingMode defines the criteria used to satisfy Onboarding constraints that are required for enabling.
 //
 // Reference: https://discord.com/developers/docs/resources/guild#guild-onboarding-object-onboarding-mode
@@ -787,6 +845,32 @@ type OnboardingPromptOption struct {
 
 	// Description is the description of the option.
 	Description string `json:"description,omitempty"`
+}
+
+var _ json.Unmarshaler = (*OnboardingPromptOption)(nil)
+
+// UnmarshalJSON implements json.Unmarshaler for OnboardingPromptOption,
+// populating flat emoji fields from Discord's nested "emoji" object when present.
+func (o *OnboardingPromptOption) UnmarshalJSON(buf []byte) error {
+	type NoMethod OnboardingPromptOption
+	var temp struct {
+		NoMethod
+		Emoji *struct {
+			ID       Snowflake `json:"id"`
+			Name     string    `json:"name"`
+			Animated bool      `json:"animated"`
+		} `json:"emoji"`
+	}
+	if err := json.Unmarshal(buf, &temp); err != nil {
+		return err
+	}
+	*o = OnboardingPromptOption(temp.NoMethod)
+	if temp.Emoji != nil {
+		o.EmojiID = temp.Emoji.ID
+		o.EmojiName = temp.Emoji.Name
+		o.EmojiAnimated = temp.Emoji.Animated
+	}
+	return nil
 }
 
 // IntegrationExpireBehavior represents the behavior of expiring subscribers.
@@ -1009,8 +1093,6 @@ func (g *GatewayGuild) UnmarshalJSON(buf []byte) error {
 			}
 			if guildCh, ok := channel.(GuildChannel); ok {
 				g.Channels = append(g.Channels, guildCh)
-			} else {
-				return errors.New("cannot unmarshal non-GuildChannel into GuildChannel")
 			}
 		}
 	}
