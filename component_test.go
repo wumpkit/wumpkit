@@ -148,12 +148,35 @@ func TestComponent_AllTypesRoundtrip(t *testing.T) {
 			Build(),
 	}
 
-	for _, comp := range components {
+	expectedTypes := []ComponentType{
+		ComponentTypeActionRow,
+		ComponentTypeStringSelect,
+		ComponentTypeTextInput,
+		ComponentTypeUserSelect,
+		ComponentTypeRoleSelect,
+		ComponentTypeMentionableSelect,
+		ComponentTypeChannelSelect,
+		ComponentTypeTextDisplay,
+		ComponentTypeSeparator,
+		ComponentTypeMediaGallery,
+		ComponentTypeFile,
+		ComponentTypeSection,
+		ComponentTypeContainer,
+		ComponentTypeLabel,
+		ComponentTypeLabel,
+		ComponentTypeLabel,
+		ComponentTypeLabel,
+		ComponentTypeLabel,
+		ComponentTypeLabel,
+	}
+	require.Len(t, components, len(expectedTypes))
+
+	for i, comp := range components {
 		data, err := json.Marshal(comp)
 		require.NoError(t, err)
 		decoded, err := UnmarshalComponent(data)
 		require.NoError(t, err)
-		assert.Equal(t, comp.GetType(), decoded.GetType())
+		assert.Equal(t, expectedTypes[i], decoded.GetType())
 		if lbl, ok := decoded.(*LabelComponent); ok {
 			assert.NotNil(t, lbl.Component)
 			assert.Contains(t, string(data), `"component":`)
@@ -228,4 +251,46 @@ func TestUnmarshalComponent_NilOnError(t *testing.T) {
 		assert.Error(t, err, "type=%d", typ)
 		assert.Nil(t, comp, "type=%d", typ)
 	}
+}
+
+func TestSectionComponent_AccessoryEdgeCasesAndNoMutation(t *testing.T) {
+	// Omitted accessory should succeed with nil Accessory.
+	var sec SectionComponent
+	require.NoError(
+		t,
+		json.Unmarshal(
+			[]byte(`{"type":9,"components":[{"type":10,"content":"hi"}]}`),
+			&sec,
+		),
+	)
+	assert.Len(t, sec.Components, 1)
+	assert.Nil(t, sec.Accessory)
+
+	// Null accessory clears stale Accessory and omitted components clears stale Components.
+	sec.Accessory = &ButtonComponent{Style: ButtonStylePrimary}
+	require.NoError(t, json.Unmarshal([]byte(`{"type":9,"accessory":null}`), &sec))
+	assert.Nil(t, sec.Accessory)
+	assert.Nil(t, sec.Components)
+
+	// Non-SectionAccessoryComponent returns an error.
+	err := json.Unmarshal(
+		[]byte(
+			`{"type":9,"components":[{"type":10,"content":"hi"}],"accessory":{"type":10,"content":"bad"}}`,
+		),
+		&sec,
+	)
+	require.Error(t, err)
+
+	// MarshalJSON must not mutate c.Type on the receiver.
+	btn := &ButtonComponent{Style: ButtonStylePrimary}
+	btn.CustomID = "ok"
+	data, err := json.Marshal(btn)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"type":2`)
+	assert.Equal(t, ComponentType(0), btn.Type)
+
+	// UnfurledMediaItem omits empty proxy_url.
+	mediaBytes, err := json.Marshal(UnfurledMediaItem{URL: "https://example.com/a.png"})
+	require.NoError(t, err)
+	assert.NotContains(t, string(mediaBytes), "proxy_url")
 }

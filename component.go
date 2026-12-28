@@ -410,6 +410,8 @@ func (c *ActionRowComponent) UnmarshalJSON(buf []byte) error {
 				)
 			}
 		}
+	} else {
+		c.Components = nil
 	}
 
 	return nil
@@ -418,9 +420,10 @@ func (c *ActionRowComponent) UnmarshalJSON(buf []byte) error {
 var _ json.Marshaler = (*ActionRowComponent)(nil)
 
 func (c *ActionRowComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeActionRow
+	cp := *c
+	cp.Type = ComponentTypeActionRow
 	type NoMethod ActionRowComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // ButtonStyle represents different styles for interactive buttons, each with specific actions and required fields.
@@ -534,9 +537,10 @@ func (ButtonComponent) sectionAccessoryComponent() {}
 var _ json.Marshaler = (*ButtonComponent)(nil)
 
 func (c *ButtonComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeButton
+	cp := *c
+	cp.Type = ComponentTypeButton
 	type NoMethod ButtonComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // SelectOptionStructure represents an option in a StringSelectMenuComponent.
@@ -630,9 +634,10 @@ func (StringSelectMenuComponent) labelSubComponent() {}
 var _ json.Marshaler = (*StringSelectMenuComponent)(nil)
 
 func (c *StringSelectMenuComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeStringSelect
+	cp := *c
+	cp.Type = ComponentTypeStringSelect
 	type NoMethod StringSelectMenuComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // TextInputStyle represents the style of a TextInputComponent.
@@ -704,9 +709,10 @@ func (TextInputComponent) labelSubComponent() {}
 var _ json.Marshaler = (*TextInputComponent)(nil)
 
 func (c *TextInputComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeTextInput
+	cp := *c
+	cp.Type = ComponentTypeTextInput
 	type NoMethod TextInputComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // SelectDefaultValueType represents the type of a default value in a select menu component.
@@ -784,9 +790,10 @@ func (UserSelectMenuComponent) labelSubComponent() {}
 var _ json.Marshaler = (*UserSelectMenuComponent)(nil)
 
 func (c *UserSelectMenuComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeUserSelect
+	cp := *c
+	cp.Type = ComponentTypeUserSelect
 	type NoMethod UserSelectMenuComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // RoleSelectMenuComponent represents a role select menu, an interactive component allowing users to select one or more roles in a message.
@@ -845,9 +852,10 @@ func (RoleSelectMenuComponent) labelSubComponent() {}
 var _ json.Marshaler = (*RoleSelectMenuComponent)(nil)
 
 func (c *RoleSelectMenuComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeRoleSelect
+	cp := *c
+	cp.Type = ComponentTypeRoleSelect
 	type NoMethod RoleSelectMenuComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // MentionableSelectMenuComponent represents a mentionable select menu component.
@@ -890,9 +898,10 @@ func (MentionableSelectMenuComponent) labelSubComponent() {}
 var _ json.Marshaler = (*MentionableSelectMenuComponent)(nil)
 
 func (c *MentionableSelectMenuComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeMentionableSelect
+	cp := *c
+	cp.Type = ComponentTypeMentionableSelect
 	type NoMethod MentionableSelectMenuComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // ChannelSelectMenuComponent represents a channel select menu, an interactive component allowing users to select one or more channels in a message.
@@ -957,9 +966,10 @@ func (ChannelSelectMenuComponent) labelSubComponent() {}
 var _ json.Marshaler = (*ChannelSelectMenuComponent)(nil)
 
 func (c *ChannelSelectMenuComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeChannelSelect
+	cp := *c
+	cp.Type = ComponentTypeChannelSelect
 	type NoMethod ChannelSelectMenuComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // SectionComponent is a top-level layout component that contextually associates content with an accessory component.
@@ -1028,13 +1038,22 @@ func (c *SectionComponent) UnmarshalJSON(buf []byte) error {
 				)
 			}
 		}
+	} else {
+		c.Components = nil
 	}
 
-	accessory, err := UnmarshalComponent(temp.Accessory)
-	if err != nil {
-		return err
-	}
-	if sub, ok := accessory.(SectionAccessoryComponent); ok {
+	c.Accessory = nil
+	if len(temp.Accessory) > 0 && !bytes.Equal(temp.Accessory, []byte("null")) {
+		accessory, err := UnmarshalComponent(temp.Accessory)
+		if err != nil {
+			return err
+		}
+		sub, ok := accessory.(SectionAccessoryComponent)
+		if !ok {
+			return errors.New(
+				"cannot unmarshal non-SectionAccessoryComponent into SectionAccessoryComponent",
+			)
+		}
 		c.Accessory = sub
 	}
 
@@ -1044,9 +1063,10 @@ func (c *SectionComponent) UnmarshalJSON(buf []byte) error {
 var _ json.Marshaler = (*SectionComponent)(nil)
 
 func (c *SectionComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeSection
+	cp := *c
+	cp.Type = ComponentTypeSection
 	type NoMethod SectionComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // TextDisplayComponent is a content component that displays markdown-formatted text, including mentions and emojis.
@@ -1075,9 +1095,10 @@ func (TextDisplayComponent) containerSubComponent() {}
 var _ json.Marshaler = (*TextDisplayComponent)(nil)
 
 func (c *TextDisplayComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeTextDisplay
+	cp := *c
+	cp.Type = ComponentTypeTextDisplay
 	type NoMethod TextDisplayComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 type UnfurledMediaItemLoadingState int
@@ -1106,7 +1127,7 @@ type UnfurledMediaItem struct {
 
 	// ProxyURL is the proxied url of the media item. This field is ignored
 	// and provided by the API as part of the response.
-	ProxyURL string `json:"proxy_url"`
+	ProxyURL string `json:"proxy_url,omitempty"`
 
 	// Height is the height of the media item. This field is ignored
 	// and provided by the API as part of the response.
@@ -1151,9 +1172,10 @@ func (ThumbnailComponent) sectionAccessoryComponent() {}
 var _ json.Marshaler = (*ThumbnailComponent)(nil)
 
 func (c *ThumbnailComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeThumbnail
+	cp := *c
+	cp.Type = ComponentTypeThumbnail
 	type NoMethod ThumbnailComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // MediaGalleryItem represents an item in a MediaGallery component.
@@ -1205,9 +1227,10 @@ func (MediaGalleryComponent) containerSubComponent() {}
 var _ json.Marshaler = (*MediaGalleryComponent)(nil)
 
 func (c *MediaGalleryComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeMediaGallery
+	cp := *c
+	cp.Type = ComponentTypeMediaGallery
 	type NoMethod MediaGalleryComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // FileComponent is a top-level content component that displays an uploaded file as an attachment to the message.
@@ -1244,9 +1267,10 @@ func (FileComponent) containerSubComponent() {}
 var _ json.Marshaler = (*FileComponent)(nil)
 
 func (c *FileComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeFile
+	cp := *c
+	cp.Type = ComponentTypeFile
 	type NoMethod FileComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 type SeperatorComponentSpacing int
@@ -1296,9 +1320,10 @@ func (SeparatorComponent) containerSubComponent() {}
 var _ json.Marshaler = (*SeparatorComponent)(nil)
 
 func (c *SeparatorComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeSeparator
+	cp := *c
+	cp.Type = ComponentTypeSeparator
 	type NoMethod SeparatorComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // ContainerComponent is a top-level layout component that visually encapsulates a collection of child components with an optional customizable accent color bar.
@@ -1379,6 +1404,8 @@ func (c *ContainerComponent) UnmarshalJSON(buf []byte) error {
 				)
 			}
 		}
+	} else {
+		c.Components = nil
 	}
 
 	return nil
@@ -1387,9 +1414,10 @@ func (c *ContainerComponent) UnmarshalJSON(buf []byte) error {
 var _ json.Marshaler = (*ContainerComponent)(nil)
 
 func (c *ContainerComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeContainer
+	cp := *c
+	cp.Type = ComponentTypeContainer
 	type NoMethod ContainerComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // LabelComponent is a top-level layout component that wraps a modal component with a label and an optional description.
@@ -1465,9 +1493,10 @@ func (c *LabelComponent) UnmarshalJSON(buf []byte) error {
 var _ json.Marshaler = (*LabelComponent)(nil)
 
 func (c *LabelComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeLabel
+	cp := *c
+	cp.Type = ComponentTypeLabel
 	type NoMethod LabelComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // FileUploadComponent allows users to upload files inside a modal.
@@ -1493,9 +1522,10 @@ func (FileUploadComponent) labelSubComponent() {}
 var _ json.Marshaler = (*FileUploadComponent)(nil)
 
 func (c *FileUploadComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeFileUpload
+	cp := *c
+	cp.Type = ComponentTypeFileUpload
 	type NoMethod FileUploadComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // RadioGroupOption represents a single selectable option inside a RadioGroupComponent.
@@ -1535,9 +1565,10 @@ func (RadioGroupComponent) labelSubComponent() {}
 var _ json.Marshaler = (*RadioGroupComponent)(nil)
 
 func (c *RadioGroupComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeRadioGroup
+	cp := *c
+	cp.Type = ComponentTypeRadioGroup
 	type NoMethod RadioGroupComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // CheckboxGroupOption represents a selectable option inside a CheckboxGroupComponent.
@@ -1583,9 +1614,10 @@ func (CheckboxGroupComponent) labelSubComponent() {}
 var _ json.Marshaler = (*CheckboxGroupComponent)(nil)
 
 func (c *CheckboxGroupComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeCheckboxGroup
+	cp := *c
+	cp.Type = ComponentTypeCheckboxGroup
 	type NoMethod CheckboxGroupComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // CheckboxComponent displays a standalone binary checkbox toggle inside a modal.
@@ -1605,9 +1637,10 @@ func (CheckboxComponent) labelSubComponent() {}
 var _ json.Marshaler = (*CheckboxComponent)(nil)
 
 func (c *CheckboxComponent) MarshalJSON() ([]byte, error) {
-	c.Type = ComponentTypeCheckbox
+	cp := *c
+	cp.Type = ComponentTypeCheckbox
 	type NoMethod CheckboxComponent
-	return json.Marshal((*NoMethod)(c))
+	return json.Marshal((*NoMethod)(&cp))
 }
 
 // UnknownComponent represents an unrecognized component type, preserving raw JSON.
@@ -1822,8 +1855,8 @@ func (b *ActionRowBuilder) AddComponent(component InteractiveComponent) *ActionR
 // Reset clears the builder state, allowing it to be reused.
 func (b *ActionRowBuilder) Reset() {
 	b.actionRow = ActionRowComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeActionRow},
-		Components:      nil,
+		Type:       ComponentTypeActionRow,
+		Components: nil,
 	}
 	b.err = nil
 }
@@ -1899,9 +1932,7 @@ func (b *ButtonBuilder) Disable() *ButtonBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *ButtonBuilder) Reset() {
 	b.button = ButtonComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeButton},
-		},
+		Type: ComponentTypeButton,
 	}
 }
 
@@ -1994,9 +2025,7 @@ func (b *StringSelectMenuBuilder) SetDisabled(disabled bool) *StringSelectMenuBu
 // Reset clears the builder state, allowing it to be reused.
 func (b *StringSelectMenuBuilder) Reset() {
 	b.selectMenu = StringSelectMenuComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeStringSelect},
-		},
+		Type: ComponentTypeStringSelect,
 	}
 	b.err = nil
 }
@@ -2066,9 +2095,7 @@ func (b *TextInputBuilder) SetRequired(required bool) *TextInputBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *TextInputBuilder) Reset() {
 	b.textInput = TextInputComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeTextInput},
-		},
+		Type: ComponentTypeTextInput,
 	}
 }
 
@@ -2144,9 +2171,7 @@ func (b *UserSelectMenuBuilder) SetDisabled(disabled bool) *UserSelectMenuBuilde
 // Reset clears the builder state, allowing it to be reused.
 func (b *UserSelectMenuBuilder) Reset() {
 	b.selectMenu = UserSelectMenuComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeUserSelect},
-		},
+		Type: ComponentTypeUserSelect,
 	}
 }
 
@@ -2222,9 +2247,7 @@ func (b *RoleSelectMenuBuilder) SetDisabled(disabled bool) *RoleSelectMenuBuilde
 // Reset clears the builder state, allowing it to be reused.
 func (b *RoleSelectMenuBuilder) Reset() {
 	b.selectMenu = RoleSelectMenuComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeRoleSelect},
-		},
+		Type: ComponentTypeRoleSelect,
 	}
 }
 
@@ -2302,9 +2325,7 @@ func (b *MentionableSelectMenuBuilder) SetDisabled(disabled bool) *MentionableSe
 // Reset clears the builder state, allowing it to be reused.
 func (b *MentionableSelectMenuBuilder) Reset() {
 	b.selectMenu = MentionableSelectMenuComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeMentionableSelect},
-		},
+		Type: ComponentTypeMentionableSelect,
 	}
 }
 
@@ -2394,9 +2415,7 @@ func (b *ChannelSelectMenuBuilder) SetDisabled(disabled bool) *ChannelSelectMenu
 // Reset clears the builder state, allowing it to be reused.
 func (b *ChannelSelectMenuBuilder) Reset() {
 	b.selectMenu = ChannelSelectMenuComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeChannelSelect},
-		},
+		Type: ComponentTypeChannelSelect,
 	}
 }
 
@@ -2465,9 +2484,9 @@ func (b *SectionBuilder) SetAccessory(accessory SectionAccessoryComponent) *Sect
 // Reset clears the builder state, allowing it to be reused.
 func (b *SectionBuilder) Reset() {
 	b.section = SectionComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeSection},
-		Components:      nil,
-		Accessory:       nil,
+		Type:       ComponentTypeSection,
+		Components: nil,
+		Accessory:  nil,
 	}
 	b.err = nil
 }
@@ -2507,7 +2526,7 @@ func (b *TextDisplayBuilder) SetContent(content string) *TextDisplayBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *TextDisplayBuilder) Reset() {
 	b.textDisplay = TextDisplayComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeTextDisplay},
+		Type: ComponentTypeTextDisplay,
 	}
 }
 
@@ -2555,7 +2574,7 @@ func (b *ThumbnailBuilder) SetSpoiler(spoiler bool) *ThumbnailBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *ThumbnailBuilder) Reset() {
 	b.thumbnail = ThumbnailComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeThumbnail},
+		Type: ComponentTypeThumbnail,
 	}
 }
 
@@ -2618,8 +2637,8 @@ func (b *MediaGalleryBuilder) AddItem(item MediaGalleryItem) *MediaGalleryBuilde
 // Reset clears the builder state, allowing it to be reused.
 func (b *MediaGalleryBuilder) Reset() {
 	b.gallery = MediaGalleryComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeMediaGallery},
-		Items:           nil,
+		Type:  ComponentTypeMediaGallery,
+		Items: nil,
 	}
 	b.err = nil
 }
@@ -2665,7 +2684,7 @@ func (b *FileBuilder) SetSpoiler(spoiler bool) *FileBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *FileBuilder) Reset() {
 	b.file = FileComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeFile},
+		Type: ComponentTypeFile,
 	}
 }
 
@@ -2707,7 +2726,7 @@ func (b *SeparatorBuilder) SetSpacing(spacing SeperatorComponentSpacing) *Separa
 // Reset clears the builder state, allowing it to be reused.
 func (b *SeparatorBuilder) Reset() {
 	b.separator = SeparatorComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeSeparator},
+		Type: ComponentTypeSeparator,
 	}
 }
 
@@ -2761,8 +2780,8 @@ func (b *ContainerBuilder) SetSpoiler(spoiler bool) *ContainerBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *ContainerBuilder) Reset() {
 	b.container = ContainerComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeContainer},
-		Components:      nil,
+		Type:       ComponentTypeContainer,
+		Components: nil,
 	}
 }
 
@@ -2810,7 +2829,7 @@ func (b *LabelBuilder) SetComponent(component LabelSubComponent) *LabelBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *LabelBuilder) Reset() {
 	b.label = LabelComponent{
-		ComponentFields: ComponentFields{Type: ComponentTypeLabel},
+		Type: ComponentTypeLabel,
 	}
 }
 
@@ -2864,9 +2883,7 @@ func (b *FileUploadBuilder) SetRequired(required bool) *FileUploadBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *FileUploadBuilder) Reset() {
 	b.fileUpload = FileUploadComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeFileUpload},
-		},
+		Type: ComponentTypeFileUpload,
 	}
 }
 
@@ -2939,9 +2956,7 @@ func (b *RadioGroupBuilder) SetRequired(required bool) *RadioGroupBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *RadioGroupBuilder) Reset() {
 	b.radioGroup = RadioGroupComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeRadioGroup},
-		},
+		Type: ComponentTypeRadioGroup,
 	}
 	b.err = nil
 }
@@ -3032,9 +3047,7 @@ func (b *CheckboxGroupBuilder) SetRequired(required bool) *CheckboxGroupBuilder 
 // Reset clears the builder state, allowing it to be reused.
 func (b *CheckboxGroupBuilder) Reset() {
 	b.checkboxGroup = CheckboxGroupComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeCheckboxGroup},
-		},
+		Type: ComponentTypeCheckboxGroup,
 	}
 	b.err = nil
 }
@@ -3080,9 +3093,7 @@ func (b *CheckboxBuilder) SetDefault(defaultChecked bool) *CheckboxBuilder {
 // Reset clears the builder state, allowing it to be reused.
 func (b *CheckboxBuilder) Reset() {
 	b.checkbox = CheckboxComponent{
-		InteractiveComponentFields: InteractiveComponentFields{
-			ComponentFields: ComponentFields{Type: ComponentTypeCheckbox},
-		},
+		Type: ComponentTypeCheckbox,
 	}
 }
 
