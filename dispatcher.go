@@ -234,6 +234,7 @@ type dispatchRunner struct {
 
 // dispatcher manages registration of event handlers and dispatching of events.
 type dispatcher struct {
+	ctxMu                 sync.RWMutex
 	ctx                   context.Context
 	cache                 CacheManager
 	logger                Logger
@@ -244,6 +245,25 @@ type dispatcher struct {
 	stopCh                chan struct{}
 	queuesMu              sync.Mutex
 	queues                map[ShardID]*shardQueue
+}
+
+func (d *dispatcher) setContext(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	d.ctxMu.Lock()
+	d.ctx = ctx
+	d.ctxMu.Unlock()
+}
+
+func (d *dispatcher) context() context.Context {
+	d.ctxMu.RLock()
+	ctx := d.ctx
+	d.ctxMu.RUnlock()
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 func newDispatcher(
@@ -459,7 +479,7 @@ func (d *dispatcher) runWorker(q *shardQueue) {
 
 func (d *dispatcher) processEvent(shardID ShardID, eventName string, data []byte) {
 	if hm, ok := d.handlersManagers[GatewayEvent(eventName)]; ok {
-		dispatchCtx := context.WithValue(d.ctx, dispatchRunnerKey{}, &dispatchRunner{
+		dispatchCtx := context.WithValue(d.context(), dispatchRunnerKey{}, &dispatchRunner{
 			wg: &d.wg,
 		})
 		hm.handleEvent(
