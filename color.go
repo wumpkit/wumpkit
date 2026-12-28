@@ -53,9 +53,16 @@ func (c Color) Is(other Color) bool {
 //   - Color: parsed color value.
 //   - error: if parsing fails or input is invalid.
 func ParseColor(s string) (Color, error) {
+	raw := s
 	s = strings.TrimPrefix(s, "#")
-	v, err := strconv.ParseInt(s, 16, 32)
-	return Color(v), err
+	if len(s) != 6 {
+		return 0, fmt.Errorf("invalid hex color %q: must be 6 hex digits", raw)
+	}
+	v, err := strconv.ParseUint(s, 16, 32)
+	if err != nil || v > 0xFFFFFF {
+		return 0, fmt.Errorf("invalid hex color %q: must be in range 000000..FFFFFF", raw)
+	}
+	return Color(v), nil
 }
 
 // NOTE::
