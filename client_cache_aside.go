@@ -45,12 +45,27 @@ func (c *Client) Guild(ctx context.Context, guildID Snowflake) (Guild, error) {
 	}
 	c.AddGuild(ctx, restGuild.Guild)
 	if len(restGuild.Roles) > 0 {
+		for i := range restGuild.Roles {
+			if restGuild.Roles[i].GuildID == 0 {
+				restGuild.Roles[i].GuildID = guildID
+			}
+		}
 		c.AddRoles(ctx, restGuild.Roles...)
 	}
 	if len(restGuild.Emojis) > 0 {
+		for i := range restGuild.Emojis {
+			if restGuild.Emojis[i].GuildID == 0 {
+				restGuild.Emojis[i].GuildID = guildID
+			}
+		}
 		c.AddEmojis(ctx, restGuild.Emojis...)
 	}
 	if len(restGuild.Stickers) > 0 {
+		for i := range restGuild.Stickers {
+			if restGuild.Stickers[i].GuildID == 0 {
+				restGuild.Stickers[i].GuildID = guildID
+			}
+		}
 		c.AddStickers(ctx, restGuild.Stickers...)
 	}
 	return restGuild.Guild, nil
@@ -90,7 +105,7 @@ func (c *Client) Channel(ctx context.Context, channelID Snowflake) (Channel, err
 // Message returns the Message from cache if present; otherwise fetches it from the Discord API,
 // populates the cache with the response, and returns it.
 func (c *Client) Message(ctx context.Context, channelID, messageID Snowflake) (Message, error) {
-	if msg, ok := c.GetMessage(ctx, messageID); ok {
+	if msg, ok := c.GetMessage(ctx, messageID); ok && msg.ChannelID == channelID {
 		return msg, nil
 	}
 	msg, err := c.FetchChannelMessage(ctx, channelID, messageID)
@@ -104,12 +119,15 @@ func (c *Client) Message(ctx context.Context, channelID, messageID Snowflake) (M
 // Role returns the Role from cache if present; otherwise fetches it from the Discord API,
 // populates the cache with the response, and returns it.
 func (c *Client) Role(ctx context.Context, guildID, roleID Snowflake) (Role, error) {
-	if r, ok := c.GetRole(ctx, roleID); ok {
+	if r, ok := c.GetRole(ctx, roleID); ok && r.GuildID == guildID {
 		return r, nil
 	}
 	role, err := c.FetchRole(ctx, guildID, roleID)
 	if err != nil {
 		return Role{}, err
+	}
+	if role.GuildID == 0 {
+		role.GuildID = guildID
 	}
 	c.AddRole(ctx, role)
 	return role, nil
@@ -118,12 +136,15 @@ func (c *Client) Role(ctx context.Context, guildID, roleID Snowflake) (Role, err
 // Emoji returns the Emoji from cache if present; otherwise fetches it from the Discord API,
 // populates the cache with the response, and returns it.
 func (c *Client) Emoji(ctx context.Context, guildID, emojiID Snowflake) (Emoji, error) {
-	if e, ok := c.GetEmoji(ctx, emojiID); ok {
+	if e, ok := c.GetEmoji(ctx, emojiID); ok && e.GuildID == guildID {
 		return e, nil
 	}
 	emoji, err := c.FetchGuildEmoji(ctx, guildID, emojiID)
 	if err != nil {
 		return Emoji{}, err
+	}
+	if emoji.GuildID == 0 {
+		emoji.GuildID = guildID
 	}
 	c.AddEmoji(ctx, emoji)
 	return emoji, nil
@@ -146,12 +167,15 @@ func (c *Client) Sticker(ctx context.Context, stickerID Snowflake) (Sticker, err
 // GuildSticker returns the Guild Sticker from cache if present; otherwise fetches it from the Discord API,
 // populates the cache with the response, and returns it.
 func (c *Client) GuildSticker(ctx context.Context, guildID, stickerID Snowflake) (Sticker, error) {
-	if s, ok := c.GetSticker(ctx, stickerID); ok {
+	if s, ok := c.GetSticker(ctx, stickerID); ok && s.GuildID == guildID {
 		return s, nil
 	}
 	sticker, err := c.FetchGuildSticker(ctx, guildID, stickerID)
 	if err != nil {
 		return Sticker{}, err
+	}
+	if sticker.GuildID == 0 {
+		sticker.GuildID = guildID
 	}
 	c.AddSticker(ctx, sticker)
 	return sticker, nil
@@ -263,6 +287,11 @@ func (c *Client) GuildEmojis(ctx context.Context, guildID Snowflake) (map[Snowfl
 	if err != nil {
 		return nil, err
 	}
+	for i := range emojisList {
+		if emojisList[i].GuildID == 0 {
+			emojisList[i].GuildID = guildID
+		}
+	}
 	c.AddEmojis(ctx, emojisList...)
 	out := make(map[Snowflake]Emoji, len(emojisList))
 	for _, e := range emojisList {
@@ -284,6 +313,11 @@ func (c *Client) GuildStickers(
 	if err != nil {
 		return nil, err
 	}
+	for i := range stickersList {
+		if stickersList[i].GuildID == 0 {
+			stickersList[i].GuildID = guildID
+		}
+	}
 	c.AddStickers(ctx, stickersList...)
 	out := make(map[Snowflake]Sticker, len(stickersList))
 	for _, s := range stickersList {
@@ -301,7 +335,7 @@ func (c *Client) GuildMembers(
 	if members, ok := c.GetGuildMembers(ctx, guildID); ok {
 		return members, nil
 	}
-	membersList, err := c.ListMembers(ctx, guildID)
+	membersList, err := c.ListMembers(ctx, guildID, ListMembersOptions{Limit: 1000})
 	if err != nil {
 		return nil, err
 	}

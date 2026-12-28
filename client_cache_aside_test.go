@@ -148,3 +148,65 @@ func TestClient_CacheAside_Channel(t *testing.T) {
 	assert.Equal(t, Snowflake(3001), cachedCh.GetID())
 	assert.Equal(t, int64(1), apiCalls.Load())
 }
+
+func TestClient_CacheAside_GuildMembersPassesLimit1000(t *testing.T) {
+	var gotLimit string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotLimit = r.URL.Query().Get("limit")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[{"user":{"id":"2001","username":"alice"},"roles":[]}]`))
+	}))
+	defer server.Close()
+
+	client := New(
+		context.Background(),
+		WithToken("test_token"),
+		WithRESTConfig(RequesterConfig{BaseURL: server.URL}),
+	)
+	members, err := client.GuildMembers(context.Background(), 1001)
+	require.NoError(t, err)
+	assert.Equal(t, "1000", gotLimit)
+	assert.Contains(t, members, Snowflake(2001))
+}
+
+func TestClient_CacheAside_ParentIDMismatchRefetches(t *testing.T) {
+	var msgCalls, roleCalls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if r.URL.Path == "/channels/200/messages/500" {
+			msgCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"500","channel_id":"200","content":"right"}`))
+			return
+		}
+		if r.URL.Path == "/guilds/20/roles/300" {
+			roleCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"300","name":"right-role"}`))
+			return
+		}
+	}))
+	defer server.Close()
+
+	cache := NewInMemoryCacheManager(CacheFlagsAll, DefaultCacheConfig())
+	client := New(
+		context.Background(),
+		WithToken("test_token"),
+		WithCacheManager(cache),
+		WithRESTConfig(RequesterConfig{BaseURL: server.URL}),
+	)
+	ctx := context.Background()
+
+	cache.AddMessage(ctx, Message{ID: 500, ChannelID: 100, Content: "wrong"})
+	msg, err := client.Message(ctx, 200, 500)
+	require.NoError(t, err)
+	assert.Equal(t, "right", msg.Content)
+	assert.Equal(t, int64(1), msgCalls.Load())
+
+	cache.AddRole(ctx, Role{ID: 300, GuildID: 10, Name: "wrong-role"})
+	role, err := client.Role(ctx, 20, 300)
+	require.NoError(t, err)
+	assert.Equal(t, "right-role", role.Name)
+	assert.Equal(t, Snowflake(20), role.GuildID)
+	assert.Equal(t, int64(1), roleCalls.Load())
+}
