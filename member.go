@@ -260,7 +260,7 @@ func (m *Member) PartialMember() PartialMember {
 		Nickname:                   m.Nickname,
 		Avatar:                     m.Avatar,
 		Banner:                     m.Banner,
-		RoleIDs:                    m.RoleIDs,
+		RoleIDs:                    slices.Clone(m.RoleIDs),
 		JoinedAt:                   m.JoinedAt,
 		PremiumSince:               m.PremiumSince,
 		Flags:                      m.Flags,
@@ -310,7 +310,17 @@ func (m *FullMember) DisplayName() string {
 //	url := member.AvatarURL()
 func (m *FullMember) AvatarURL() string {
 	if m.Avatar != "" {
-		return GuildMemberAvatarURL(m.GuildID, m.ID, m.Avatar, ImageFormatDefault, ImageSizeDefault)
+		userID := m.ID
+		if userID == 0 {
+			userID = m.User.ID
+		}
+		return GuildMemberAvatarURL(
+			m.GuildID,
+			userID,
+			m.Avatar,
+			ImageFormatDefault,
+			ImageSizeDefault,
+		)
 	}
 	return m.User.AvatarURL()
 }
@@ -326,7 +336,11 @@ func (m *FullMember) AvatarURL() string {
 //	url := member.AvatarURLWith(ImageFormatWebP, ImageSize512)
 func (m *FullMember) AvatarURLWith(format ImageFormat, size ImageSize) string {
 	if m.Avatar != "" {
-		return GuildMemberAvatarURL(m.GuildID, m.ID, m.Avatar, format, size)
+		userID := m.ID
+		if userID == 0 {
+			userID = m.User.ID
+		}
+		return GuildMemberAvatarURL(m.GuildID, userID, m.Avatar, format, size)
 	}
 	return m.User.AvatarURLWith(format, size)
 }
@@ -342,7 +356,17 @@ func (m *FullMember) AvatarURLWith(format ImageFormat, size ImageSize) string {
 //	url := member.BannerURL()
 func (m *FullMember) BannerURL() string {
 	if m.Banner != "" {
-		return GuildMemberBannerURL(m.GuildID, m.ID, m.Banner, ImageFormatDefault, ImageSizeDefault)
+		userID := m.ID
+		if userID == 0 {
+			userID = m.User.ID
+		}
+		return GuildMemberBannerURL(
+			m.GuildID,
+			userID,
+			m.Banner,
+			ImageFormatDefault,
+			ImageSizeDefault,
+		)
 	}
 	return m.User.BannerURL()
 }
@@ -358,7 +382,11 @@ func (m *FullMember) BannerURL() string {
 //	url := member.BannerURLWith(ImageFormatWebP, ImageSize512)
 func (m *FullMember) BannerURLWith(format ImageFormat, size ImageSize) string {
 	if m.Banner != "" {
-		return GuildMemberBannerURL(m.GuildID, m.ID, m.Banner, format, size)
+		userID := m.ID
+		if userID == 0 {
+			userID = m.User.ID
+		}
+		return GuildMemberBannerURL(m.GuildID, userID, m.Banner, format, size)
 	}
 	return m.User.BannerURLWith(format, size)
 }
