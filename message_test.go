@@ -1,6 +1,7 @@
 package wumpkit
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -35,4 +36,34 @@ func TestMessage_EmbedBuilder(t *testing.T) {
 	builder.Reset()
 	_, err = builder.SetTitle("ok").Build()
 	assert.NoError(t, err)
+
+	// RemoveField(-1) and out-of-range indices must not panic.
+	builder.Reset()
+	builder.AddField("a", "b", false)
+	assert.NotPanics(t, func() {
+		builder.RemoveField(-1).RemoveField(5)
+	})
+	e, err := builder.Build()
+	require.NoError(t, err)
+	assert.Len(t, e.Fields, 1)
+
+	// Combined character count exceeding EmbedTotalCharacterLimit (6000) must fail Build().
+	builder.Reset()
+	builder.SetDescription(strings.Repeat("d", 4000)).
+		SetFooter(strings.Repeat("f", 2000), "").
+		SetTitle("x")
+	_, err = builder.Build()
+	require.Error(t, err)
+}
+
+func TestMessage_MentionRolesAndNonceNull(t *testing.T) {
+	var msg Message
+	raw := `{"id":"1","channel_id":"2","mention_roles":["100","200"],"nonce":"abc"}`
+	require.NoError(t, json.Unmarshal([]byte(raw), &msg))
+	assert.Equal(t, []Snowflake{100, 200}, msg.MentionRoles)
+	assert.Equal(t, Nonce("abc"), msg.Nonce)
+
+	// Reusing Message clears Nonce when JSON value is null.
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"1","channel_id":"2","nonce":null}`), &msg))
+	assert.Equal(t, Nonce(""), msg.Nonce)
 }

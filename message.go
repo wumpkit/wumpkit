@@ -535,6 +535,7 @@ var _ json.Unmarshaler = (*Nonce)(nil)
 
 func (n *Nonce) UnmarshalJSON(b []byte) error {
 	if bytes.Equal(b, []byte("null")) {
+		*n = ""
 		return nil
 	}
 	unquoted, err := strconv.Unquote(string(b))
@@ -912,8 +913,8 @@ type Message struct {
 	// Mentions is an array of users specifically mentioned in the message.
 	Mentions []User `json:"mentions"`
 
-	// MentionRoles is an array of roles specifically mentioned in the message.
-	MentionRoles []Role `json:"mention_roles"`
+	// MentionRoles is an array of role IDs specifically mentioned in the message.
+	MentionRoles []Snowflake `json:"mention_roles"`
 
 	// MentionChannels is an array of channels specifically mentioned in the message.
 	//
@@ -1287,7 +1288,7 @@ func (e *EmbedBuilder) SetFields(fields ...EmbedField) *EmbedBuilder {
 
 // RemoveField removes a field from the EmbedBuilder
 func (b *EmbedBuilder) RemoveField(i int) *EmbedBuilder {
-	if len(b.embed.Fields) > i {
+	if i >= 0 && i < len(b.embed.Fields) {
 		b.embed.Fields = slices.Delete(b.embed.Fields, i, i+1)
 	}
 	return b
@@ -1303,6 +1304,23 @@ func (b *EmbedBuilder) Reset() {
 func (b *EmbedBuilder) Build() (Embed, error) {
 	if b.err != nil {
 		return Embed{}, b.err
+	}
+	total := utf8.RuneCountInString(b.embed.Title) + utf8.RuneCountInString(b.embed.Description)
+	if b.embed.Footer != nil {
+		total += utf8.RuneCountInString(b.embed.Footer.Text)
+	}
+	if b.embed.Author != nil {
+		total += utf8.RuneCountInString(b.embed.Author.Name)
+	}
+	for _, field := range b.embed.Fields {
+		total += utf8.RuneCountInString(field.Name) + utf8.RuneCountInString(field.Value)
+	}
+	if total > EmbedTotalCharacterLimit {
+		return Embed{}, errors.New(
+			"Embed total character count must be max " + strconv.Itoa(
+				EmbedTotalCharacterLimit,
+			) + " characters, got " + strconv.Itoa(total),
+		)
 	}
 	return b.embed, nil
 }
