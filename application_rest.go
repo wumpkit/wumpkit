@@ -16,6 +16,7 @@ package wumpkit
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 )
 
 // EditCurrentApplicationOptions contains parameters for editing the current application.
@@ -132,7 +133,8 @@ func (r *requester) FetchApplicationActivityInstance(
 ) (ApplicationActivityInstance, error) {
 	body, err := r.DoRequest(ctx, Request{
 		Method: "GET",
-		URL:    "/applications/" + applicationID.String() + "/activity-instances/" + instanceID,
+		URL: "/applications/" + applicationID.String() +
+			"/activity-instances/" + url.PathEscape(instanceID),
 	})
 	if err != nil {
 		return ApplicationActivityInstance{}, err
