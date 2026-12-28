@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -713,6 +714,9 @@ func (r *requester) AddGuildMember(
 
 	var member FullMember
 	if err := json.NewDecoder(body).Decode(&member); err != nil {
+		if errors.Is(err, io.EOF) {
+			return FullMember{}, nil
+		}
 		r.logger.
 			Error(
 				"failed parsing response", "method", "PUT",
@@ -1038,6 +1042,10 @@ func (r *requester) FetchGuildBan(ctx context.Context, guildID, userID Snowflake
 
 	body, err := r.DoRequest(ctx, Request{Method: "GET", URL: endpoint})
 	if err != nil {
+		var restErr *DiscordRestError
+		if errors.As(err, &restErr) && restErr.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
 		return nil, err
 	}
 	defer body.Close()
@@ -1276,7 +1284,7 @@ type CreateRoleOptions struct {
 	Permissions Permissions `json:"permissions,omitempty"`
 
 	// Colors are the colors to set for the role.
-	Colors RoleColors `json:"colors"`
+	Colors RoleColors `json:"colors,omitzero"`
 
 	// Hoist is whether the role should be displayed separately in the sidebar.
 	Hoist bool `json:"hoist,omitempty"`
@@ -1327,6 +1335,7 @@ func (r *requester) CreateRole(
 			)
 		return Role{}, err
 	}
+	role.GuildID = guildID
 	return role, nil
 }
 
@@ -1378,6 +1387,9 @@ func (r *requester) ModifyRolePositions(
 				"error", err.Error(),
 			)
 		return nil, err
+	}
+	for i := range roles {
+		roles[i].GuildID = guildID
 	}
 	return roles, nil
 }
