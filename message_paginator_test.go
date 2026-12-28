@@ -85,3 +85,74 @@ func TestMessagePaginator(t *testing.T) {
 	assert.Equal(t, Snowflake(150), messages[0].ID)
 	assert.Equal(t, Snowflake(31), messages[119].ID)
 }
+
+func TestMessagePaginator_MutuallyExclusiveCursorsAndShortPage(t *testing.T) {
+	var requests int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		page := []Message{
+			{ID: 10, Content: "only one"},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	defer server.Close()
+
+	client := New(
+		context.Background(),
+		WithToken("test-token"),
+		WithRESTConfig(RequesterConfig{BaseURL: server.URL}),
+	)
+
+	p := client.NewMessagePaginator(12345).Before(100).After(200)
+	assert.Equal(t, Snowflake(0), p.before)
+	assert.Equal(t, Snowflake(200), p.after)
+
+	p.Before(50)
+	assert.Equal(t, Snowflake(50), p.before)
+	assert.Equal(t, Snowflake(0), p.after)
+
+	msgs, err := p.Collect(context.Background(), 10)
+	require.NoError(t, err)
+	assert.Len(t, msgs, 1)
+	assert.Equal(t, 1, requests)
+}
+
+func TestMessagePaginator_StalledCursorStops(t *testing.T) {
+	var requests int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		page := []Message{
+			{ID: 50, Content: "stuck"},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	defer server.Close()
+
+	client := New(
+		context.Background(),
+		WithToken("test-token"),
+		WithRESTConfig(RequesterConfig{BaseURL: server.URL}),
+	)
+	ctx := context.Background()
+
+	p := client.NewMessagePaginator(12345).Before(50)
+	msgs, err := p.Next(ctx, 10)
+	require.NoError(t, err)
+	assert.Nil(t, msgs)
+	assert.Equal(t, 1, requests)
+
+	// subsequent calls stay exhausted without hitting the API again
+	msgs, err = p.Next(ctx, 10)
+	require.NoError(t, err)
+	assert.Nil(t, msgs)
+	assert.Equal(t, 1, requests)
+
+	// After resets exhausted state and detects stalled cursor too
+	p.After(50)
+	msgs, err = p.Next(ctx, 10)
+	require.NoError(t, err)
+	assert.Nil(t, msgs)
+	assert.Equal(t, 2, requests)
+}
